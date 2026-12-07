@@ -7,6 +7,15 @@
   ],
   "versoes": [
     {
+      "versao": "1.10.1",
+      "data": "2026-12-06",
+      "titulo": "Limite diário da IA",
+      "mudancas": [
+        "O leitor de rótulos passa a ter um limite de uso por dia. Se ele for atingido, o app avisa e o cadastro segue normalmente, à mão.",
+        "Reforços internos de segurança no uso da IA. Nada muda no dia a dia."
+      ]
+    },
+    {
       "versao": "1.10.0",
       "data": "2026-11-16",
       "titulo": "Excluir lançamento errado",

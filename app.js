@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-var VERSION = '1.10.0';
+var VERSION = '1.10.1';
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
 var STYLE_ORDER = ['tinto', 'branco', 'rosé', 'espumante', 'doce/fortificado'];
@@ -100,6 +100,7 @@ var MSG = {
   leitura_ocupada: 'O leitor de rótulos está ocupado. Preencha à mão ou tente de novo em instantes.',
   leitura_falhou: 'Não consegui ler o rótulo agora. Preencha à mão.',
   leitura_sem_chave: 'O leitor de rótulos ainda não está configurado.',
+  leitura_limite: 'O limite diário de uso da IA foi atingido. Preencha à mão; amanhã volta a funcionar.',
   sugestoes_invalidas: 'Arquivo inválido. Use o arquivo de sugestões (.json).',
   same_password: 'A nova senha precisa ser diferente da atual.',
   reauthentication_needed: 'Por segurança, saia e entre de novo antes de trocar a senha.',
@@ -1360,7 +1361,7 @@ function pedirIA(pid, manual) {
   }).catch(function (e) {
     if (e && e.kind === 'sessao') return;
     if (e && (e.status === 404 || e.kind === 'rede')) S.ui.semIA = true;
-    if (manual) toast(e && e.status === 404 ? 'A função da IA ainda não está instalada no servidor.' : 'A IA não respondeu agora. Tente de novo mais tarde.', { err: true });
+    if (manual) toast(e && e.kind === 'leitura_limite' ? MSG.leitura_limite : e && e.status === 404 ? 'A função da IA ainda não está instalada no servidor.' : 'A IA não respondeu agora. Tente de novo mais tarde.', { err: true });
   });
 }
 function iaRevisar(id, aprovar) {

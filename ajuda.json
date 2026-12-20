@@ -20,11 +20,11 @@
         },
         {
           "p": "Como troco a minha senha?",
-          "r": ["Abra o menu e toque em “Trocar senha”. A senha nova vale para todos os aparelhos."]
+          "r": ["Abra o menu, entre em Configurações e toque em “Trocar senha”. A senha nova vale para todos os aparelhos."]
         },
         {
           "p": "O app avisou “Nova versão disponível”. O que faço?",
-          "r": ["Toque no aviso para atualizar. Os dados da adega não mudam; só o app fica mais novo. O que mudou em cada versão está em Menu › Sobre o app."]
+          "r": ["Toque no aviso para atualizar. Os dados da adega não mudam; só o app fica mais novo. O que mudou em cada versão está em Menu › Ajuda e sobre."]
         }
       ]
     },
@@ -34,7 +34,7 @@
         {
           "p": "Como procuro um vinho?",
           "r": [
-            "Use a busca do início. Ela procura por nome, produtor, região, país, safra, número do nicho e também pelas notas.",
+            "No celular, use a busca do início; no computador, clique na lupa no menu lateral ou pressione a tecla /. Ela procura por nome, produtor, região, país, safra, número do nicho e também pelas notas.",
             "Não precisa escrever certinho: a busca aceita um erro de letra e mostra em que campo achou."
           ]
         },
@@ -46,7 +46,7 @@
           "p": "O que é a janela de consumo?",
           "r": [
             "É o período em que o vinho está no melhor momento para ser aberto, do ano inicial ao ano final.",
-            "Na ficha do vinho há uma barra com a janela e a posição do ano atual."
+            "Na ficha do vinho há uma régua com a janela e a posição do ano atual."
           ]
         },
         {
@@ -118,7 +118,7 @@
         },
         {
           "p": "Achei um problema ou tenho uma ideia. Como aviso?",
-          "r": ["Abra o menu e toque em “Enviar sugestão”. A mensagem vai direto para a administração."]
+          "r": ["Abra o menu, entre em Configurações e toque em “Enviar sugestão”. A mensagem vai direto para a administração."]
         }
       ]
     }

@@ -7,6 +7,18 @@
   ],
   "versoes": [
     {
+      "versao": "1.11.0",
+      "data": "2026-12-20",
+      "titulo": "Visual renovado e mais espaço no computador",
+      "mudancas": [
+        "Barra inferior do celular mais limpa: mostra os ícones e revela o nome da aba aberta, com o botão + separado.",
+        "Visual mais leve nos temas escuro e claro, com abas mais limpas, números menos pesados e selo com o ano da safra nos vinhos sem foto.",
+        "Janela de consumo redesenhada como uma régua graduada na ficha, e Painel com anéis para acompanhar a janela da adega.",
+        "Menu reorganizado: Aparência, conta, senha e envio de sugestões reunidos em Configurações; dúvidas frequentes e histórico do app juntos em Ajuda e sobre.",
+        "No computador, o menu lateral recolhe para uma barra estreita de ícones (e abre ou recolhe pelo botão no topo ou pela tecla [), dando mais espaço para ver a lista e a ficha lado a lado."
+      ]
+    },
+    {
       "versao": "1.10.1",
       "data": "2026-12-06",
       "titulo": "Limite diário da IA",

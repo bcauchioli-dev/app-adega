@@ -3,13 +3,13 @@
 (function () {
 'use strict';
 
-var VERSION = '1.10.1';
+var VERSION = '1.11.0';
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
 var STYLE_ORDER = ['tinto', 'branco', 'rosé', 'espumante', 'doce/fortificado'];
 var STYLE_NAME = { 'tinto': 'Tintos', 'branco': 'Brancos', 'rosé': 'Rosés', 'espumante': 'Espumantes', 'doce/fortificado': 'Doces e fortificados' };
 var STYLE_ONE = { 'tinto': 'Tinto', 'branco': 'Branco', 'rosé': 'Rosé', 'espumante': 'Espumante', 'doce/fortificado': 'Doce ou fortificado' };
-var STYLE_COLOR = { 'tinto': '#B5485E', 'branco': '#CBB86A', 'rosé': '#D98A99', 'espumante': '#D4C27A', 'doce/fortificado': '#D9A441' };
+var STYLE_COLOR = { 'tinto': '#9B2E45', 'branco': '#C5B062', 'rosé': '#C97B8B', 'espumante': '#CBB774', 'doce/fortificado': '#C68F39' };
 var PAPEL_NOME = { admin: 'Administrador', dono: 'Dono', familia: 'Família', operador: 'Operador', consulta: 'Consulta' };
 var NOTA_IMPORT = 'Importado da planilha AppSheet';
 var NOTA_LEGADO = 'Consumo registrado na planilha antiga (sem data)';
@@ -61,7 +61,17 @@ var I = {
   wifi: svg('<path d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 12.6a10 10 0 0 1 4.3-2.4M15.4 10.4A10 10 0 0 1 19 12.6M2 9a14 14 0 0 1 3.3-2.3M12 20h.01"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   ext: svg('<path d="M9 6h9v9M18 6L7 17"/>'),
-  undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')
+  undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+  rail: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>'),
+  consumed: svg('<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>'),
+  hist: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>'),
+  news: svg('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>'),
+  spark: svg('<path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7z"/>'),
+  table: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 10v10"/>'),
+  inbox: svg('<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'),
+  trash: svg('<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/>'),
+  gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M3 12h2.5M18.5 12H21M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>'),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 1.8-2.5 2-2.5 3.5M12 17h.01"/>')
 };
 
 /* ------------------------------------------------------------------ API (Supabase) */
@@ -211,12 +221,13 @@ var API = (function () {
 var PREF_KEY = 'adega.pref';
 var PREF = store(PREF_KEY) || {};
 function savePref() { store(PREF_KEY, PREF); }
+function isRail() { return PREF.rail !== false; }
 
 var S = {
   phase: 'boot', me: null, adegas: [], adegaId: null,
   route: { name: 'home' }, navDepth: 0, scroll: {},
   ui: { ver: PREF.ver || 'pais', barVer: PREF.barVer || 'cat', chips: {}, q: '', loginErr: null, loginBusy: false, showPw: false,
-        offline: !navigator.onLine, syncedAt: null, syncing: false, bootErr: null, loadingAdega: false },
+        offline: !navigator.onLine, syncedAt: null, syncing: false, bootErr: null, loadingAdega: false, adegaOpen: false },
   modal: null, busy: null, ficha: {}
 };
 var D = { produtos: new Map(), garrafas: new Map(), locais: new Map(), movs: [], alts: [], nomes: new Map(), membros: [], fotos: {}, noticias: [], cons: [], sugs: [], ia: [] };
@@ -331,11 +342,11 @@ function locGroups(gs) {
   });
   return arr;
 }
-function metaLine(p, ctx) {
+function metaLine(p, ctx, noSafra) {
   var a = [];
-  if (safra(p)) a.push(safra(p));
+  if (!noSafra && safra(p)) a.push(safra(p));
   if (p.secao === 'bar') { if (p.categoria && ctx !== 'cat') a.push(p.categoria); if (p.pais) a.push(p.pais); }
-  else if (ctx === 'pais') { if (p.regiao) a.push(p.regiao); }
+  else if (ctx === 'pais') { if (p.regiao) a.push(p.regiao); else if (p.produtor) a.push(p.produtor); }
   else { if (p.pais) a.push(p.pais); if (p.regiao) a.push(p.regiao); }
   return a.join(' · ');
 }
@@ -466,7 +477,8 @@ function applyTheme() {
   var t = PREF.theme || 'dark';
   var eff = t === 'system' ? (mq && mq.matches ? 'light' : 'dark') : t;
   document.documentElement.setAttribute('data-theme', eff);
-  var m = document.getElementById('meta-theme'); if (m) m.setAttribute('content', eff === 'light' ? '#F6F5F1' : '#0E1110');
+  var m = document.getElementById('meta-theme'); if (m) m.setAttribute('content', eff === 'light' ? '#F3F2EE' : '#11100E');
+  var ab = document.getElementById('meta-apple-bar'); if (ab) ab.setAttribute('content', eff === 'light' ? 'default' : 'black-translucent');
 }
 if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (PREF.theme === 'system') applyTheme(); });
 
@@ -474,7 +486,7 @@ if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (P
 var WIDE = window.matchMedia ? window.matchMedia('(min-width: 960px)') : null;
 function isWide() { return !!(WIDE && WIDE.matches); }
 if (WIDE && WIDE.addEventListener) WIDE.addEventListener('change', function () { render(); });
-var DEPTH = { home: 0, vinhos: 0, bar: 0, painel: 0, grupo: 1, busca: 1, historico: 1, noticias: 1, consumidos: 1, sugestoes: 1, ia: 1, tabela: 1, excluidos: 1, sobre: 1, ajuda: 1, vinho: 2 };
+var DEPTH = { home: 0, vinhos: 0, bar: 0, painel: 0, grupo: 1, busca: 1, historico: 1, noticias: 1, consumidos: 1, sugestoes: 1, ia: 1, tabela: 1, excluidos: 1, config: 1, sobre: 1, ajuda: 1, vinho: 2 };
 function parseHash() {
   var h = location.hash.replace(/^#\/?/, '');
   var parts = h ? h.split('/').map(function (x) { try { return decodeURIComponent(x); } catch (e) { return x; } }) : [];
@@ -490,6 +502,7 @@ function parseHash() {
     case 'ia': return { name: 'ia' };
     case 'tabela': return { name: 'tabela' };
     case 'excluidos': return { name: 'excluidos' };
+    case 'config': return { name: 'config' };
     case 'sobre': return { name: 'sobre' };
     case 'ajuda': return { name: 'ajuda' };
     case 'g': return { name: 'grupo', modo: parts[1] || 'pais', chave: parts.slice(2).join('/'), secao: parts[1] === 'cat' ? 'bar' : null };
@@ -521,6 +534,7 @@ function transition(dir, fn, flat) {
   var done = function () { root.classList.remove('vt-' + dir, 'vt-flat'); };
   var t;
   try { t = document.startViewTransition(fn); } catch (e) { done(); fn(); return; }
+  if (t.ready) t.ready.catch(function () {});
   t.finished.then(done, done);
 }
 window.addEventListener('hashchange', function () {
@@ -807,16 +821,20 @@ function switchAdega(id) {
 function thumb(p) {
   var u = fotoUrl(p, true);
   if (u) return '<span class="thumb"><img src="' + esc(u) + '" alt="" loading="lazy" decoding="async"></span>';
-  var c = STYLE_COLOR[p.estilo] || (p.secao === 'bar' ? '#A97B4F' : '#8C948E');
-  var ic = (p.secao === 'bar' && p.tipo !== 'vinho') ? '<path d="M7 4h10l-1.2 15.2a1 1 0 0 1-1 .8H9.2a1 1 0 0 1-1-.8z"/><path d="M7.5 10h9"/>' : '<path d="M7 3h10l-.6 6a4.4 4.4 0 0 1-8.8 0z"/><path d="M12 13.5V20M8.5 21h7"/>';
-  return '<span class="thumb" aria-hidden="true"><span class="band" style="background:' + c + '"></span><span class="ic"><svg viewBox="0 0 24 24" style="stroke:' + c + '">' + ic + '</svg></span></span>';
+  var c = STYLE_COLOR[p.estilo] || (p.secao === 'bar' ? '#A97B4F' : '#8C8379');
+  if (p.secao === 'bar' && p.tipo !== 'vinho') {
+    return '<span class="thumb stamp" aria-hidden="true"><span class="bar" style="background:' + c + '"></span><span class="ic"><svg viewBox="0 0 24 24" style="stroke:' + c + '"><path d="M7 4h10l-1.2 15.2a1 1 0 0 1-1 .8H9.2a1 1 0 0 1-1-.8z"/><path d="M7.5 10h9"/></svg></span></span>';
+  }
+  var yr = safra(p) || '—';
+  return '<span class="thumb stamp" aria-hidden="true"><span class="bar" style="background:' + c + '"></span><span class="yr">' + esc(yr) + '</span></span>';
 }
 function wineRow(id, ctx) {
   var p = prod(id), gs = stock(id), j = janela(p);
   var dot = (j.k === 'ultimo' || j.k === 'passou') ? '<i class="jdot" aria-hidden="true"></i><span class="sr">, ' + (j.k === 'ultimo' ? 'último ano da janela de consumo' : 'passou da janela de consumo') + '</span>' : '';
-  var lab = locLabel(gs, false);
+  var lab = locLabel(gs, false), noSafra = !fotoUrl(p, true) && !(p.secao === 'bar' && p.tipo !== 'vinho') && !!safra(p);
+  var meta = metaLine(p, ctx, noSafra);
   return '<a class="row" data-k="' + id + '" href="#/v/' + id + '">' + thumb(p) +
-    '<span class="info"><span class="nm">' + esc(p.nome) + dot + '</span><span class="meta">' + esc(metaLine(p, ctx)) + '</span>' + (lab ? '<span class="loc">' + esc(lab) + '</span>' : '') + '</span>' +
+    '<span class="info"><span class="nm">' + esc(p.nome) + dot + '</span>' + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '') + (lab ? '<span class="loc">' + esc(lab) + '</span>' : '') + '</span>' +
     '<span class="qty" aria-label="' + plural(gs.length, 'garrafa', 'garrafas') + '">' + gs.length + '</span></a>';
 }
 function topBar(left, title, sub, right, serif) {
@@ -875,7 +893,7 @@ function viewHome() {
   }
   var nome = meuNome();
   var recent = (PREF.buscas || []).slice(0, 3);
-  var hero = '<section class="hhero"><h1 class="hello">' + saudacao() + (nome ? ', <em>' + esc(nome) + '</em>' : '') + '</h1><p class="hsub">O que você procura hoje?</p>' +
+  var hero = '<section class="hhero"><h1 class="hello">' + saudacao() + (nome ? ', <em>' + esc(nome) + '</em>' : '') + '</h1>' +
     '<a class="hsearch" href="#/busca" data-a="newq">' + I.search + '<span>Vinho, produtor, nicho…</span></a>' +
     (recent.length ? '<div class="hrecent" aria-label="Buscas recentes">' + recent.map(function (q) { return '<a class="hchip" href="#/busca" data-a="tryq" data-x="' + esc(q) + '"><span>' + esc(q) + '</span></a>'; }).join('') + '</div>' : '') + '</section>';
   var paises = groupsFor('pais', X.adega).filter(function (g) { return g.key !== '—'; }).length;
@@ -1033,17 +1051,21 @@ function winLabel(pos, txt, cls) {
   var tx = pos < 8 ? '0' : pos > 92 ? '-100%' : '-50%';
   return '<span' + (cls ? ' class="' + cls + '"' : '') + ' style="left:' + pos.toFixed(1) + '%;transform:translateX(' + tx + ')">' + esc(txt) + '</span>';
 }
-function viewFicha(id) {
+function viewFicha(id, inDetail) {
   var p = prod(id);
-  if (!p) return topBar(btnBack('#/'), 'Não encontrado', '', '', true) + '<main class="wrap content">' + emptyState('Item não encontrado', 'Ele pode ter sido removido ou pertence a outra adega.') + '</main>';
+  var hTag = inDetail ? 'div' : 'header', hId = inDetail ? 'dtop' : 'top';
+  var mOpen = inDetail ? '<section aria-label="Ficha" class="wrap content' : '<main class="wrap content';
+  var mClose = inDetail ? '</section>' : '</main>';
+  if (!p) return '<' + hTag + ' class="top" id="' + hId + '"><div class="top-in wrap">' + (inDetail ? '<button class="ib" type="button" data-a="back" data-x="#/" aria-label="Fechar ficha">' + I.close + '</button>' : btnBack('#/')) + '<div class="ttl"><h1>Não encontrado</h1></div></div>' + offlineBar() + '</' + hTag + '>' + mOpen + '">' + emptyState('Item não encontrado', 'Ele pode ter sido removido ou pertence a outra adega.') + mClose;
   var gs = stock(id), j = janela(p), fx = S.ficha[id];
   var write = canWrite();
   var rating = p.avaliacao ? '<span class="badge ' + (p.avaliacao === 'Ícone' || p.avaliacao === 'A+' ? 'gold' : '') + '">' + esc(p.avaliacao) + '</span>' : '';
   var line2 = [p.produtor, [p.regiao, p.pais].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
   var line3 = [safra(p), p.secao === 'bar' ? p.categoria : STYLE_ONE[p.estilo], p.volume_ml ? (p.volume_ml >= 1000 ? (p.volume_ml / 1000).toLocaleString('pt-BR') + ' L' : p.volume_ml + ' ml') : ''].filter(Boolean).join(' · ');
-  var u = fotoUrl(p), c = STYLE_COLOR[p.estilo] || '#8C948E';
-  var photo = '<button class="photo" type="button" data-a="foto" data-x="' + id + '" ' + (u ? ' aria-label="Ampliar foto"' : '') + '>' +
-    (u ? '<img src="' + esc(u) + '" alt="Foto da garrafa">' : '<span class="band" style="background:' + c + '"></span>' + I.img + '<span>' + (write ? 'Adicionar foto' : 'Sem foto') + '</span>') + '</button>';
+  var u = fotoUrl(p);
+  var photo = u
+    ? '<button class="photo" type="button" data-a="foto" data-x="' + id + '" aria-label="Ampliar foto"><img src="' + esc(u) + '" alt="Foto da garrafa"></button>'
+    : (write ? '<button class="photo photo-add" type="button" data-a="foto" data-x="' + id + '">' + I.camera + '<span>Adicionar foto do rótulo</span></button>' : '');
   var groups = locGroups(gs);
   var slots = gs.length ? '<div class="slots">' + groups.map(function (g) { var L = g.L; var nm = !L ? 'Sem local' : (isNicho(L) ? pad(nichoNum(L)) : L.nome); return '<span class="slot">' + esc(nm) + (g.gs.length > 1 ? '<small>×' + g.gs.length + '</small>' : '') + '</span>'; }).join('') + '</div>' : '<p>Nenhuma garrafa em estoque.</p>';
   var obs = gs.filter(function (g) { return g.observacao; }).map(function (g) { return slotName(g) + ': ' + g.observacao; });
@@ -1053,8 +1075,9 @@ function viewFicha(id) {
     if (p.janela_inicio && p.janela_fim && p.janela_fim > p.janela_inicio) {
       var lo = Math.min(p.janela_inicio, YEAR) - 1, hi = Math.max(p.janela_fim, YEAR) + 1, span = hi - lo;
       var f0 = (p.janela_inicio - lo) / span * 100, f1 = (p.janela_fim - lo) / span * 100, nw = (YEAR - lo) / span * 100;
+      var yStep = span > 20 ? 5 : span > 10 ? 2 : 1, tstep = (yStep / span * 100).toFixed(2) + '%';
       bar = '<div class="win" role="img" aria-label="' + esc('Janela de ' + p.janela_inicio + ' a ' + p.janela_fim + '; hoje é ' + YEAR) + '"><div class="wl">' + winLabel(nw, 'hoje', 'now-l') + '</div>' +
-        '<div class="track"><span class="fill" style="left:' + f0.toFixed(1) + '%;width:' + (f1 - f0).toFixed(1) + '%;background:' + (j.k === 'passou' || j.k === 'ultimo' ? 'var(--gold)' : j.k === 'guardar' ? 'var(--blue)' : 'var(--ok)') + '"></span><span class="now" style="left:' + nw.toFixed(1) + '%"></span></div>' +
+        '<div class="track" style="--tstep:' + tstep + '"><span class="fill" style="left:' + f0.toFixed(1) + '%;width:' + (f1 - f0).toFixed(1) + '%;background:' + (j.k === 'passou' || j.k === 'ultimo' ? 'var(--gold)' : j.k === 'guardar' ? 'var(--blue)' : 'var(--ok)') + '"></span><span class="now" style="left:' + nw.toFixed(1) + '%"></span></div>' +
         '<div class="wl">' + (f1 - f0 < 16 ? winLabel((f0 + f1) / 2, p.janela_inicio + '–' + p.janela_fim) : winLabel(f0, p.janela_inicio) + winLabel(f1, p.janela_fim)) + '</div></div>';
     }
     win = '<section class="sec"><div class="sec-h"><h2>Janela de consumo</h2><span class="jinfo">' + esc(j.f) + '</span></div>' + bar +
@@ -1066,7 +1089,7 @@ function viewFicha(id) {
     '<div><span>Pontuação</span>' + (sc || '<em>não informada</em>') + '</div>' +
     '<div><span>Preço pago</span>' + (precos.length ? esc(precos[0]) + ' por garrafa' : '<em>não informado</em>') + '</div>' +
     (p.uvas && p.uvas.length ? '<div class="full"><span>Uvas</span>' + esc(p.uvas.join(', ')) + '</div>' : '') +
-    (p.notas ? '<div class="full"><span>Notas</span>' + esc(p.notas) + '</div>' : '') +
+    (p.notas ? '<div class="full"><span>Notas</span><span class="notas-txt">' + esc(p.notas) + '</span></div>' : '') +
     (obs.length ? '<div class="full"><span>Observações</span>' + esc(obs.join(' · ')) + '</div>' : '') +
     (p.marcador ? '<div class="full"><span>Marcador da planilha</span>' + esc(p.marcador) + '</div>' : '') +
     (fx && fx.extra && fx.extra.safra_original ? '<div class="full"><span>Safra na planilha</span>' + esc(fx.extra.safra_original) + '</div>' : '') + '</div>';
@@ -1076,15 +1099,18 @@ function viewFicha(id) {
   var hist = items.length ? '<div class="feed">' + feedHtml(items, false) + '</div>' : (fx ? '<p>Nenhum registro ainda.</p>' : '<div class="sk" style="height:48px"></div>');
   var right = write ? '<button class="pill" type="button" data-a="editar" data-x="' + id + '">' + I.edit + 'Editar</button>' : '';
   var actions = fichaActions(id);
-  return '<header class="top" id="top"><div class="top-in wrap">' + btnBack(p.secao === 'bar' ? '#/bar' : '#/vinhos') + '<div class="ttl"><span class="h1" aria-hidden="true">' + esc(p.nome) + (p.safra ? ' ' + p.safra : '') + '</span></div>' + right + '</div>' + offlineBar() + '</header>' +
-    '<main class="wrap content' + (actions ? ' has-actions' : '') + '"><section class="hero">' + photo + '<div class="info">' + rating + '<h1>' + esc(p.nome) + '</h1>' + (line2 ? '<p class="m">' + esc(line2) + '</p>' : '') + '<p>' + esc(line3) + '</p></div></section>' +
+  var leftBtn = inDetail
+    ? '<button class="ib" type="button" data-a="back" data-x="' + (p.secao === 'bar' ? '#/bar' : '#/vinhos') + '" aria-label="Fechar ficha">' + I.close + '</button>'
+    : btnBack(p.secao === 'bar' ? '#/bar' : '#/vinhos');
+  return '<' + hTag + ' class="top" id="' + hId + '"><div class="top-in wrap">' + leftBtn + '<div class="ttl"><span class="h1" aria-hidden="true">' + esc(p.nome) + (p.safra ? ' ' + p.safra : '') + '</span></div>' + right + '</div>' + offlineBar() + '</' + hTag + '>' +
+    mOpen + (actions ? ' has-actions' : '') + '"><section class="hero' + (u ? '' : ' no-photo') + '">' + (u ? photo : '') + '<div class="info">' + rating + '<h1>' + esc(p.nome) + '</h1>' + (line2 ? '<p class="m">' + esc(line2) + '</p>' : '') + '<p>' + esc(line3) + '</p></div>' + (u ? '' : photo) + '</section>' +
     '<section class="sec"><div class="sec-h"><h2>' + plural(gs.length, 'garrafa', 'garrafas') + (gs.length ? ' · ' + esc(locLabel(gs, true)) : '') + '</h2>' + (write ? '<button class="link" type="button" data-a="adicionar" data-x="' + id + '">+ Adicionar</button>' : '') + '</div>' + slots + '</section>' +
     win + '<section class="sec">' + kv + (S.me && S.me.is_admin && p.secao !== 'bar' ? (D.ia.some(function (x) { return x.produto_id === id; })
       ? '<a class="link" href="#/ia" style="align-self:flex-start">' + plural(D.ia.filter(function (x) { return x.produto_id === id; }).length, 'sugestão da IA', 'sugestões da IA') + ' para aprovar</a>'
       : '<button class="link" type="button" data-a="pediria" data-x="' + id + '" style="align-self:flex-start">Pedir sugestões da IA</button>') : '') + '</section>' +
     '<section class="sec"><h2>Histórico</h2>' + hist + '</section>' +
     (canManage() ? '<section class="sec"><button class="link" type="button" data-a="excluir" data-x="' + id + '" style="align-self:flex-start;color:var(--wine-fg)">Excluir garrafa ou rótulo</button></section>' : '') +
-    (!canWrite() ? '<p class="hint" style="padding:var(--space-2) 0 var(--space-5)">Seu acesso é somente de consulta.</p>' : '') + '</main>';
+    (!canWrite() ? '<p class="hint" style="padding:var(--space-2) 0 var(--space-5)">Seu acesso é somente de consulta.</p>' : '') + mClose;
 }
 function fichaActions(id) {
   var p = prod(id);
@@ -1219,9 +1245,12 @@ function viewPainel() {
   var head = topBar(btnMenu(), 'Painel', (adegaAtual() || {}).nome, '', true);
   var w = { ponto: 0, ultimo: 0, passou: 0, guardar: 0, sem: 0 };
   A.forEach(function (id) { var k = janela(prod(id)).k; if (w[k] != null) w[k] += stock(id).length; });
-  var segs = [['ponto', 'var(--ok)', 'no ponto'], ['ultimo', 'var(--gold)', 'último ano'], ['passou', 'var(--wine)', 'passaram'], ['guardar', 'var(--blue)', 'a guardar'], ['sem', 'var(--line2)', 'sem janela']];
-  var stackH = segs.map(function (s) { return w[s[0]] ? '<span style="flex:' + w[s[0]] + ';background:' + s[1] + '"></span>' : ''; }).join('');
-  var leg = segs.map(function (s) { return w[s[0]] ? '<span><i class="dot" style="background:' + s[1] + '"></i><b>' + w[s[0]] + '</b> ' + s[2] + '</span>' : ''; }).join('');
+  var segs = [['ponto', 'var(--ok)', 'no ponto'], ['ultimo', 'var(--gold)', 'último ano'], ['passou', 'var(--wine)', 'passaram'], ['guardar', 'var(--blue)', 'a guardar'], ['sem', 'var(--faint)', 'sem janela']];
+  var ringsH = segs.map(function (s) {
+    var v = w[s[0]]; if (!v) return '';
+    var pct = Math.round(100 * v / (nA || 1)), c = 100.53, d = (c * v / (nA || 1)).toFixed(1);
+    return '<div class="ring-it"><svg class="ring-svg" viewBox="0 0 40 40" aria-hidden="true"><circle class="rk" cx="20" cy="20" r="16"/><circle class="rv" cx="20" cy="20" r="16" style="stroke:' + s[1] + '" stroke-dasharray="' + d + ' ' + c + '"/></svg><div class="ring-meta"><b>' + nfmt(v) + '<small>' + pct + '%</small></b><span>' + s[2] + '</span></div></div>';
+  }).join('');
   var gp = groupsFor('pais', A).sort(function (a, b) { return b.n - a.n; }).slice(0, 8), mx = gp.length ? gp[0].n : 1;
   var bars = gp.map(function (g) { return '<a href="' + hrefGroup('pais', g.key) + '" style="display:contents"><span>' + esc(g.label) + '</span><span class="t"><i style="width:' + (100 * g.n / mx).toFixed(1) + '%"></i></span><span class="n"><b>' + g.n + '</b> · ' + Math.round(100 * g.n / (nA || 1)) + '%</span></a>'; }).join('');
   var cons = feedItems(D.movs.filter(function (m) { return m.tipo === 'consumo'; }), []).slice(0, 5);
@@ -1230,7 +1259,7 @@ function viewPainel() {
     '<a class="card" href="#/vinhos" data-a="tab" data-x="#/vinhos"><span class="k" style="color:var(--wine-fg)">Vinhos</span><span class="v">' + nfmt(nA) + '</span><span class="s">' + plural(A.length, 'rótulo', 'rótulos') + '</span></a>' +
     '<a class="card" href="#/bar" data-a="tab" data-x="#/bar"><span class="k">Bar e outros</span><span class="v">' + nfmt(nB) + '</span><span class="s">' + plural(B.length, 'item', 'itens') + '</span></a>' +
     '<a class="card gold" href="' + hrefGroup('avaliacao', 'Ícone') + '"><span class="k">Ícone e A+</span><span class="v">' + nfmt(countB(ic) + countB(ap)) + '</span><span class="s">' + ic.length + ' Ícones · ' + ap.length + ' A+</span></a></div>' +
-    (nA ? '<section class="panel"><h2>Janela de consumo em ' + YEAR + '<small>garrafas de vinho</small></h2><div class="stack" role="img" aria-label="Garrafas por situação da janela de consumo">' + stackH + '</div><div class="legend">' + leg + '</div></section>' +
+    (nA ? '<section class="panel"><h2>Janela de consumo em ' + YEAR + '<small>garrafas de vinho</small></h2><div class="rings" role="group" aria-label="Garrafas por situação da janela de consumo">' + ringsH + '</div></section>' +
     '<section class="panel"><h2>Vinhos por país<small>garrafas</small></h2><div class="bars">' + bars + '</div></section>' : '') +
     '<section class="panel"><h2>Últimos consumos<a class="link" href="#/historico">Ver histórico</a></h2>' + (cons.length ? '<div class="feed">' + feedHtml(cons, true) + '</div>' : '<p class="hint">Nenhum consumo registrado ainda. Na ficha de um vinho, toque em “Abrir uma garrafa”.</p>') + '</section>' +
     '<p class="hint" style="padding:var(--space-4) 2px 0">Dados de ' + (S.ui.syncedAt ? fmtDate(S.ui.syncedAt) + ', ' + fmtTime(S.ui.syncedAt) : '—') + '.</p></main>';
@@ -1308,7 +1337,7 @@ function viewConsumidos() {
 var SG_NOME = { nova: 'Nova', em_analise: 'Em análise', feita: 'Feita', descartada: 'Descartada' };
 function viewSugestoes() {
   var head = topBar(btnBack('#/'), 'Sugestões recebidas', 'De todos os usuários do app', '', true);
-  if (!(S.me && S.me.is_admin)) return head + '<main class="wrap content">' + emptyState('Área do administrador', 'Para mandar uma sugestão, use o menu › Enviar sugestão.') + '</main>';
+  if (!(S.me && S.me.is_admin)) return head + '<main class="wrap content">' + emptyState('Área do administrador', 'Para mandar uma sugestão, use o menu › Configurações › Enviar sugestão.') + '</main>';
   var f = S.ui.sgf || 'nova', n = function (k) { return D.sugs.filter(function (x) { return x.status === k; }).length; };
   var chips = [['nova', 'Novas · ' + n('nova')], ['em_analise', 'Em análise · ' + n('em_analise')], ['feita', 'Feitas · ' + n('feita')], ['descartada', 'Descartadas · ' + n('descartada')], ['todas', 'Todas · ' + D.sugs.length]];
   var list = D.sugs.filter(function (x) { return f === 'todas' || x.status === f; });
@@ -1318,7 +1347,7 @@ function viewSugestoes() {
       return '<article class="news" data-k="sg:' + esc(x.id) + '"><span class="src">' + esc([x.autor || 'Sem nome', nomeAdega(x.adega_id), fmtDate(x.criado_em)].filter(Boolean).join(' · ')) + '</span>' +
         '<p class="sgt">' + esc(x.texto) + '</p>' + (x.nota_interna ? '<p class="nmot"><b>Nota interna:</b> ' + esc(x.nota_interna) + '</p>' : '') +
         '<div class="nadm"><span class="ntag' + (x.status === 'nova' ? ' on' : '') + '">' + esc(SG_NOME[x.status] || x.status) + '</span><span class="hint"></span><button class="link" type="button" data-a="sugestao" data-x="' + esc(x.id) + '">Atualizar</button></div></article>';
-    }).join('') + '</div>' : emptyState(D.sugs.length ? 'Nada nesta situação' : 'Nenhuma sugestão ainda', 'As mensagens enviadas pelo menu › Enviar sugestão chegam aqui.')) + '</main>';
+    }).join('') + '</div>' : emptyState(D.sugs.length ? 'Nada nesta situação' : 'Nenhuma sugestão ainda', 'As mensagens enviadas pelo menu › Configurações › Enviar sugestão chegam aqui.')) + '</main>';
 }
 
 /* ---------- sugestões da IA para os cadastros (só o administrador aprova) ---------- */
@@ -1406,7 +1435,7 @@ function viewTabela() {
     '<div class="chips" role="group" aria-label="Mostrar">' + TB_FILTROS.map(function (c) { return '<button class="chip" type="button" data-a="tbf" data-x="' + c[0] + '" aria-pressed="' + (tb.f === c[0]) + '">' + esc(c[1]) + ' · ' + base.filter(function (p) { return tbFalta(p, c[0]); }).length + '</button>'; }).join('') +
     '<button class="chip" type="button" data-a="tbfora" aria-pressed="' + !!tb.fora + '">Incluir sem estoque</button></div></div>' +
     '<p class="note">' + plural(rows.length, 'vinho', 'vinhos') + '. Cada campo é gravado ao sair dele (Enter passa para a linha de baixo) e a alteração entra no histórico do vinho. Pontuações no formato “96 RP; 94 WS”.</p>' +
-    (rows.length ? '<div class="tbwrap"><table class="tb"><thead><tr><th>Nome</th><th>Produtor</th><th>Safra</th><th>País</th><th>Região</th><th>Tipo</th><th>Aval.</th><th>Beber de</th><th>até</th><th>Pontuações</th><th>Notas</th><th title="Garrafas em estoque">Grf.</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+    (rows.length ? '<div class="tbwrap"><table class="tb"><thead><tr><th>Nome</th><th>Produtor</th><th>Safra</th><th>País</th><th>Região</th><th>Tipo</th><th>Aval.</th><th>Beber de</th><th>até</th><th>Pontuações</th><th>Notas</th><th title="Garrafas em estoque">Grf.</th><th><span class="sr">Abrir</span></th></tr></thead><tbody>' + body + '</tbody></table></div>' +
       (rows.length > tb.lim ? '<button class="btn small" type="button" data-a="tbmais" style="margin-top:var(--space-4)">Mostrar mais ' + Math.min(150, rows.length - tb.lim) + '</button>' : '')
       : emptyState('Nada para mostrar', 'Nenhum vinho bate com esse filtro.')) + '</main>';
 }
@@ -1462,43 +1491,66 @@ function viewExcluidos() {
   }).join('') + '</div></main>';
 }
 
-/* ---------- sobre o app ---------- */
-function loadVersoes() {
-  if (S.versoes || S.versoesBusy) return; S.versoesBusy = true;
-  fetch('./versoes.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); })
-    .then(function (j) { S.versoes = j; }, function () { S.versoes = { erro: true }; })
-    .then(function () { S.versoesBusy = false; if (S.route.name === 'sobre') render(); });
+/* ---------- configurações (aparência, conta, dados e feedback) ---------- */
+function viewConfig() {
+  var th = PREF.theme || 'dark', pl = papel();
+  var head = topBar(btnBack('#/'), 'Configurações', 'Aparência, conta e dados', '', true);
+  return head + '<main class="wrap content sobre">' +
+    '<section class="panel"><h2>Aparência</h2>' + seg('theme', [['system', 'Sistema'], ['dark', 'Escuro'], ['light', 'Claro']], th) + '</section>' +
+    '<section class="panel"><h2>Conta</h2>' +
+      '<div class="me" style="padding:var(--space-1) 0 var(--space-2)"><span class="av">' + esc((meuNome() || '?').charAt(0).toUpperCase()) + '</span><span style="min-width:0;display:flex;flex-direction:column;gap:2px"><b style="font-size:14.5px">' + esc(meuNome()) + '</b><span class="hint" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis">' + esc(S.me ? S.me.email : '') + '</span></span><span class="role" style="margin-left:auto">' + esc(PAPEL_NOME[pl] || '—') + '</span></div>' +
+      '<div class="cfglist">' +
+        '<button class="dlink" type="button" data-a="senha"><span>Trocar senha</span>' + I.key + '</button>' +
+        '<button class="dlink" type="button" data-a="sair"><span style="color:var(--wine-fg)">Sair</span>' + I.out + '</button>' +
+      '</div></section>' +
+    '<section class="panel"><h2>Adega e dados</h2><div class="cfglist">' +
+      (canManage() ? '<button class="dlink" type="button" data-a="pessoas"><span>Pessoas com acesso</span><small>' + plural(D.membros.length, 'pessoa', 'pessoas') + '</small></button>' : '') +
+      '<button class="dlink" type="button" data-a="sync"><span>Atualizar dados</span>' + (S.ui.syncing ? '<span class="spin" aria-hidden="true"></span>' : I.refresh) + '</button>' +
+      (S.me && S.me.is_admin ? '<button class="dlink" type="button" data-a="fotoslote"><span>Importar fotos do AppSheet</span>' + I.img + '</button>' : '') +
+      '<button class="dlink" type="button" data-a="sugerir"><span>Enviar sugestão</span>' + I.edit + '</button>' +
+    '</div>' + (S.ui.syncedAt ? '<p class="hint" style="margin:0;font-size:12px">Última sincronização às ' + fmtTime(S.ui.syncedAt) + '</p>' : '') + '</section>' +
+  '</main>';
 }
-/* ---------- dúvidas frequentes (conteúdo em ajuda.json) ---------- */
-function loadAjuda() {
-  if (S.ajuda || S.ajudaBusy) return; S.ajudaBusy = true;
-  fetch('./ajuda.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); })
-    .then(function (j) { S.ajuda = j; }, function () { S.ajuda = { erro: true }; })
-    .then(function () { S.ajudaBusy = false; if (S.route.name === 'ajuda') render(); });
+
+/* ---------- ajuda e sobre (FAQ + histórico de versões juntos) ---------- */
+function loadJson(key, url) {
+  var busyKey = key + 'Busy';
+  if ((S[key] && !S[key].erro) || S[busyKey]) return;
+  if (S[key] && S[key].erro && !navigator.onLine) return;
+  S[busyKey] = true;
+  fetch(url, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); })
+    .then(function (j) { S[key] = j; }, function () { S[key] = { erro: true }; })
+    .then(function () { S[busyKey] = false; if (S.route.name === 'ajuda' || S.route.name === 'sobre') render(); });
 }
 function viewAjuda() {
-  var head = topBar(btnBack('#/'), 'Dúvidas frequentes', 'Como usar o app', '', true), v = S.ajuda, ab = S.ui.faq || {};
-  if (!v) { loadAjuda(); return head + '<main class="wrap content">' + skeletonRows(5) + '</main>'; }
-  if (v.erro) { S.ajuda = null; return head + '<main class="wrap content">' + emptyState('Sem conexão', 'Não deu para carregar as dúvidas frequentes agora. Tente de novo quando a internet voltar.') + '</main>'; }
-  return head + '<main class="wrap content sobre">' + (v.grupos || []).map(function (g, gi) {
-    return '<section class="panel"><h2>' + esc(g.titulo) + '</h2><div class="faqs">' + (g.perguntas || []).map(function (q, qi) {
-      var k = gi + '-' + qi, on = !!ab[k];
-      return '<div class="faq" data-k="fq:' + k + '"><button class="fq" type="button" data-a="faq" data-x="' + k + '" aria-expanded="' + on + '"><span>' + esc(q.p) + '</span>' + I.chev + '</button>' +
-        (on ? '<div class="fa">' + (q.r || []).map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') + '</div>' : '') + '</div>';
-    }).join('') + '</div></section>';
-  }).join('') + '<p class="hint" style="padding:var(--space-4) 2px 0">Não achou a resposta? Use o menu › Enviar sugestão.</p></main>';
-}
-function viewSobre() {
-  var head = topBar(btnBack('#/'), 'Sobre o app', 'App Adega · versão ' + VERSION, '', true), v = S.versoes;
-  if (!v) { loadVersoes(); return head + '<main class="wrap content">' + skeletonRows(4) + '</main>'; }
-  if (v.erro) return head + '<main class="wrap content">' + emptyState('Sem conexão', 'Não deu para carregar o histórico das versões agora. A versão instalada é a ' + VERSION + '.') + '</main>';
-  var li = function (a) { return '<ul class="vlist">' + (a || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'; };
-  var vs = v.versoes || [], atual = vs.filter(function (x) { return x.versao === VERSION; })[0], outras = vs.filter(function (x) { return x !== atual; });
+  var head = topBar(btnBack('#/'), 'Ajuda e sobre', 'App Adega · versão ' + VERSION, '', true);
+  var faq = S.ajuda, ver = S.versoes, ab = S.ui.faq || {};
+  if (!faq || faq.erro) loadJson('ajuda', './ajuda.json');
+  if (!ver || ver.erro) loadJson('versoes', './versoes.json');
+  var faqHtml = !faq ? skeletonRows(3)
+    : faq.erro ? '<p class="hint" style="padding:var(--space-2) 0">Sem conexão para carregar as dúvidas frequentes agora.</p>'
+    : (faq.grupos || []).map(function (g, gi) {
+      return '<section class="panel"><h2>' + esc(g.titulo) + '</h2><div class="faqs">' + (g.perguntas || []).map(function (q, qi) {
+        var k = gi + '-' + qi, on = !!ab[k];
+        return '<div class="faq" data-k="fq:' + k + '"><button class="fq" type="button" data-a="faq" data-x="' + k + '" aria-expanded="' + on + '"><span>' + esc(q.p) + '</span>' + I.chev + '</button>' +
+          (on ? '<div class="fa">' + (q.r || []).map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') + '</div>' : '') + '</div>';
+      }).join('') + '</div></section>';
+    }).join('');
+  var sobreHtml = '';
+  if (!ver) sobreHtml = skeletonRows(2);
+  else if (ver.erro) sobreHtml = '<section class="panel"><h2>Sobre o app<small>' + VERSION + '</small></h2><p class="hint">Não deu para carregar o histórico das versões agora. A versão instalada é a ' + VERSION + '.</p></section>';
+  else {
+    var li = function (a) { return '<ul class="vlist">' + (a || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'; };
+    var vs = ver.versoes || [], atual = vs.filter(function (x) { return x.versao === VERSION; })[0], outras = vs.filter(function (x) { return x !== atual; });
+    sobreHtml =
+      (atual ? '<section class="panel"><h2>Nesta versão<small>' + esc(atual.versao) + (atual.data ? ' · ' + esc(fmtDia(atual.data)) : '') + '</small></h2>' + (atual.titulo ? '<p class="vt">' + esc(atual.titulo) + '</p>' : '') + li(atual.mudancas) + '</section>' : '') +
+      ((ver.proximas || []).length ? '<section class="panel"><h2>Próximas versões</h2>' + li(ver.proximas) + '</section>' : '') +
+      (outras.length ? '<section class="panel"><button class="disc vdisc" type="button" data-a="vant" aria-expanded="' + !!S.ui.vant + '"><span>Versões anteriores · ' + outras.length + '</span>' + I.chev + '</button>' + (!S.ui.vant ? '' : outras.map(function (x) { return '<div class="vold"><p class="vt"><b>' + esc(x.versao) + '</b>' + (x.data ? ' · ' + esc(fmtDia(x.data)) : '') + (x.titulo ? ' · ' + esc(x.titulo) : '') + '</p>' + li(x.mudancas) + '</div>'; }).join('')) + '</section>' : '');
+  }
   return head + '<main class="wrap content sobre">' +
-    (atual ? '<section class="panel"><h2>Nesta versão<small>' + esc(atual.versao) + (atual.data ? ' · ' + esc(fmtDia(atual.data)) : '') + '</small></h2>' + (atual.titulo ? '<p class="vt">' + esc(atual.titulo) + '</p>' : '') + li(atual.mudancas) + '</section>' : '') +
-    ((v.proximas || []).length ? '<section class="panel"><h2>Próximas versões</h2>' + li(v.proximas) + '</section>' : '') +
-    (outras.length ? '<section class="panel"><button class="disc vdisc" type="button" data-a="vant" aria-expanded="' + !!S.ui.vant + '"><span>Versões anteriores · ' + outras.length + '</span>' + I.chev + '</button>' + (!S.ui.vant ? '' : outras.map(function (x) { return '<div class="vold"><p class="vt"><b>' + esc(x.versao) + '</b>' + (x.data ? ' · ' + esc(fmtDia(x.data)) : '') + (x.titulo ? ' · ' + esc(x.titulo) : '') + '</p>' + li(x.mudancas) + '</div>'; }).join('')) + '</section>' : '') +
-    '<p class="hint" style="padding:var(--space-4) 2px 0">Tem uma ideia ou algo atrapalhou? Use o menu › Enviar sugestão.</p></main>';
+    '<p class="sect-label">Dúvidas frequentes</p>' + faqHtml +
+    '<p class="sect-label">Sobre o app</p>' + sobreHtml +
+    '<p class="hint" style="padding:var(--space-4) 2px 0">Não achou a resposta ou tem uma ideia? <button class="link" type="button" data-a="sugerir" style="padding:0">Enviar sugestão</button></p></main>';
 }
 function viewHistorico() {
   var head = topBar(btnBack('#/painel'), 'Histórico', (adegaAtual() || {}).nome, '', true);
@@ -1758,55 +1810,85 @@ function modalHtml(m) {
   }
   return sheetOpen('') + sheetHd('') + SHEET_END;
 }
-function menuHtml(side) {
-  var a = adegaAtual(), A = X.adega, B = X.bar;
-  var ab = countB(A.filter(function (id) { return paraAbrir(prod(id)); }));
-  var th = PREF.theme || 'dark', pl = papel();
+function navLink(href, icon, label, opts) {
+  opts = opts || {};
+  var tip = opts.tip || (label + (opts.cnt ? ' · ' + opts.cnt : (opts.sub ? ' · ' + opts.sub : '')));
+  return '<a class="dlink' + (opts.cls ? ' ' + opts.cls : '') + '" href="' + href + '"' +
+    (opts.tab ? ' data-a="tab" data-x="' + href + '"' : '') +
+    ' data-tip="' + esc(tip) + '">' +
+    '<span class="di" aria-hidden="true">' + icon + '</span>' +
+    '<span class="dt">' + esc(label) + '</span>' +
+    (opts.cnt ? '<span class="cnt">' + opts.cnt + '</span>' : (opts.sub ? '<small>' + esc(opts.sub) + '</small>' : '')) +
+    '</a>';
+}
+function navItems() {
+  var A = X.adega, B = X.bar, ab = countB(A.filter(function (id) { return paraAbrir(prod(id)); }));
   var rasc = D.noticias.filter(function (n) { return n.status !== 'publicada'; }).length;
   var sgNovas = D.sugs.filter(function (x) { return x.status === 'nova'; }).length;
-  var adegasHtml = (S.me && S.me.is_admin && S.adegas.length) ? '<div class="dsec"><span class="lbl">Adegas</span>' + S.adegas.map(function (x) {
-    return '<button class="adega-opt" type="button" data-a="adega" data-x="' + x.id + '" aria-current="' + (x.id === S.adegaId) + '"><i></i><span>' + esc(x.nome) + '</span><small>' + (x.garrafas ? plural(x.garrafas, 'garrafa', 'garrafas') : 'sem dados') + '</small></button>';
-  }).join('') + '</div>' : '';
+  var main =
+    navLink('#/', I.home, 'Início', { tab: true }) +
+    navLink('#/vinhos', I.glass, 'Vinhos', { tab: true, sub: plural(A.length, 'rótulo', 'rótulos') }) +
+    navLink('#/bar', I.bar, 'Bar e outros', { tab: true, sub: plural(B.length, 'item', 'itens') }) +
+    navLink(hrefGroup('abrir', 'todos'), I.clock, 'Para abrir logo', { cnt: ab || '' }) +
+    navLink('#/consumidos', I.consumed, 'Consumidos', { sub: consumidos().length ? plural(consumidos().length, 'garrafa', 'garrafas') : '' }) +
+    navLink('#/historico', I.hist, 'Histórico') +
+    ((S.me && S.me.is_admin) || noticiasDaAdega().length ? navLink('#/noticias', I.news, 'Do mundo do vinho', { cnt: (S.me && S.me.is_admin && rasc) ? rasc : '' }) : '') +
+    navLink('#/painel', I.chart, 'Painel', { tab: true });
+  var admin = (S.me && S.me.is_admin) ?
+    navLink('#/ia', I.spark, 'Sugestões da IA', { cnt: D.ia.length || '' }) +
+    navLink('#/tabela', I.table, 'Edição em massa') +
+    navLink('#/sugestoes', I.inbox, 'Sugestões recebidas', { cnt: sgNovas || '' }) +
+    navLink('#/excluidos', I.trash, 'Excluídos') : '';
+  return { main: main, admin: admin };
+}
+function adegaOptsHtml(compact) {
+  return S.adegas.map(function (x) {
+    var cnt = compact ? (x.garrafas ? nfmt(x.garrafas) : 'vazia') : (x.garrafas ? plural(x.garrafas, 'garrafa', 'garrafas') : 'sem dados');
+    return '<button class="adega-opt" type="button" data-a="adega" data-x="' + x.id + '" aria-current="' + (x.id === S.adegaId) + '"><i></i><span>' + esc(x.nome) + '</span><small>' + cnt + '</small></button>';
+  }).join('');
+}
+function menuHtml() {
+  var a = adegaAtual(), A = X.adega, B = X.bar, pl = papel(), items = navItems();
+  var adegasHtml = (S.me && S.me.is_admin && S.adegas.length) ? '<div class="dsec"><span class="lbl">Adegas</span>' + adegaOptsHtml() + '</div>' : '';
   var body =
     '<div class="dsec" style="padding-top:var(--space-5)"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3)"><div style="min-width:0"><div style="font-family:var(--serif);font-size:24px;line-height:1.15">' + esc(a ? a.nome : 'App Adega') + '</div><div class="hint" style="margin-top:2px">' + plural(countB(A) + countB(B), 'garrafa', 'garrafas') + ' · ' + plural(A.length + B.length, 'rótulo', 'rótulos') + '</div></div><button class="ib ghost" type="button" data-a="close" aria-label="Fechar menu" style="margin:calc(var(--space-2) * -1) calc(var(--space-3) * -1) 0 0">' + I.close + '</button></div></div>' +
     adegasHtml +
-    '<div class="dsec"><span class="lbl">Adega</span>' +
-      '<a class="dlink" href="#/" data-a="tab" data-x="#/"><span>Início</span></a>' +
-      '<a class="dlink" href="#/vinhos" data-a="tab" data-x="#/vinhos"><span>Vinhos</span><small>' + plural(A.length, 'rótulo', 'rótulos') + '</small></a>' +
-      '<a class="dlink" href="#/bar" data-a="tab" data-x="#/bar"><span>Bar e outros</span><small>' + plural(B.length, 'item', 'itens') + '</small></a>' +
-      '<a class="dlink" href="' + hrefGroup('abrir', 'todos') + '"><span>Para abrir logo</span>' + (ab ? '<span class="cnt">' + ab + '</span>' : '') + '</a>' +
-      '<a class="dlink" href="#/consumidos"><span>Consumidos</span>' + (consumidos().length ? '<small>' + plural(consumidos().length, 'garrafa', 'garrafas') + '</small>' : '') + '</a>' +
-      '<a class="dlink" href="#/historico"><span>Histórico</span></a>' +
-      ((S.me && S.me.is_admin) || noticiasDaAdega().length ? '<a class="dlink" href="#/noticias"><span>Do mundo do vinho</span>' + (S.me && S.me.is_admin && rasc ? '<span class="cnt">' + rasc + '</span>' : '') + '</a>' : '') +
-      '<a class="dlink" href="#/painel" data-a="tab" data-x="#/painel"><span>Painel</span></a>' +
-      (canManage() ? '<button class="dlink" type="button" data-a="pessoas"><span>Pessoas com acesso</span><small>' + plural(D.membros.length, 'pessoa', 'pessoas') + '</small></button>' : '') +
-      (S.me && S.me.is_admin ? '<a class="dlink" href="#/ia"><span>Sugestões da IA</span>' + (D.ia.length ? '<span class="cnt">' + D.ia.length + '</span>' : '') + '</a>' +
-        '<a class="dlink" href="#/tabela"><span>Edição em massa</span></a>' +
-        '<a class="dlink" href="#/sugestoes"><span>Sugestões recebidas</span>' + (sgNovas ? '<span class="cnt">' + sgNovas + '</span>' : '') + '</a>' +
-        '<a class="dlink" href="#/excluidos"><span>Excluídos</span></a>' : '') +
-      (S.me && S.me.is_admin ? '<button class="dlink" type="button" data-a="fotoslote"><span>Importar fotos do AppSheet</span>' + I.img + '</button>' : '') +
-    '</div>' +
-    '<div class="dsec"><span class="lbl">Aparência</span>' + seg('theme', [['system', 'Sistema'], ['dark', 'Escuro'], ['light', 'Claro']], th) + '</div>' +
-    '<div class="dsec"><span class="lbl">Conta</span><div class="me" style="padding:var(--space-2) 0 var(--space-2)"><span class="av">' + esc((meuNome() || '?').charAt(0).toUpperCase()) + '</span><span style="min-width:0;display:flex;flex-direction:column;gap:2px"><b style="font-size:14.5px">' + esc(meuNome()) + '</b><span class="hint" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis">' + esc(S.me ? S.me.email : '') + '</span></span><span class="role" style="margin-left:auto">' + esc(PAPEL_NOME[pl] || '—') + '</span></div>' +
-      '<button class="dlink" type="button" data-a="sugerir"><span>Enviar sugestão</span>' + I.edit + '</button>' +
-      '<button class="dlink" type="button" data-a="senha"><span>Trocar senha</span>' + I.key + '</button>' +
-      '<button class="dlink" type="button" data-a="sync"><span>Atualizar dados</span>' + (S.ui.syncing ? '<span class="spin" aria-hidden="true"></span>' : I.refresh) + '</button>' +
-      '<button class="dlink" type="button" data-a="sair"><span style="color:var(--wine-fg)">Sair</span>' + I.out + '</button></div>' +
-    '<div class="dsec" style="border-bottom:0;margin-top:auto"><a class="dlink" href="#/ajuda"><span>Dúvidas frequentes</span></a><a class="dlink sobre" href="#/sobre"><span>Sobre o app</span><small>versão ' + VERSION + '</small></a>' + (S.ui.syncedAt ? '<p class="hint" style="margin:0;font-size:12px">Dados de ' + fmtTime(S.ui.syncedAt) + '</p>' : '') + '</div>' +
-    '';
-  if (side) return body;
-  // no celular, o item da tela aberta ganha a mesma marca dourada do desktop
+    '<div class="dsec"><span class="lbl">Adega</span>' + items.main + items.admin + '</div>' +
+    '<div class="dsec" style="border-bottom:0;margin-top:auto">' +
+      navLink('#/config', I.gear, 'Configurações', { sub: PAPEL_NOME[pl] || 'Aparência e conta' }) +
+      navLink('#/ajuda', I.help, 'Ajuda e sobre', { cls: 'sobre', sub: 'versão ' + VERSION }) +
+    '</div>';
   var cur = routeHash(S.route.name === 'vinho' && S.listRoute ? S.listRoute : S.route);
-  body = body.replace('class="dlink" href="' + cur + '"', 'class="dlink" aria-current="page" href="' + cur + '"');
+  body = body.replace('href="' + cur + '"', 'aria-current="page" href="' + cur + '"');
   return '<div class="layer drawer"><div class="scrim" data-a="close"></div><div class="dpan" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1" data-panel>' + body + '</div></div>';
 }
 function sideHtml(lr) {
-  return '<div class="stools"><a class="ssearch" href="#/busca" data-a="newq">' + I.search + '<span>Buscar</span><kbd aria-hidden="true">/</kbd></a>' +
-    (canWrite() ? '<button class="btn primary" type="button" data-a="entrada" data-x="' + (lr.name === 'bar' || lr.secao === 'bar' ? 'bar' : '') + '">' + I.plus + 'Nova entrada</button>' : '') + '</div>' + menuHtml(true);
+  var a = adegaAtual(), A = X.adega, B = X.bar, rail = isRail(), items = navItems();
+  var multi = !!(S.me && S.me.is_admin && S.adegas.length > 1);
+  var sub = plural(countB(A) + countB(B), 'garrafa', 'garrafas') + ' · ' + plural(A.length + B.length, 'rótulo', 'rótulos');
+  var ini = (a && a.nome ? a.nome.replace(/^Adega\s+/i, '').trim().charAt(0) : 'A').toUpperCase();
+  var headMain = multi
+    ? '<details class="adega-sw"' + (S.ui.adegaOpen ? ' open' : '') + '><summary><span class="sttl"><b>' + esc(a ? a.nome : 'App Adega') + '</b><small>' + sub + '</small></span>' + I.chev + '</summary><div class="adega-list">' + adegaOptsHtml(true) + '</div></details>'
+    : '<div class="sttl"><b>' + esc(a ? a.nome : 'App Adega') + '</b><small>' + sub + '</small></div>';
+  var mono = multi ? '<button class="smono" type="button" data-a="railadega" aria-label="Trocar adega" data-tip="' + esc((a ? a.nome : 'Adega') + ' · Trocar') + '">' + esc(ini) + '</button>' : '';
+  var tog = '<button class="sbtn" type="button" data-a="rail" aria-expanded="' + (!rail) + '" aria-label="' + (rail ? 'Expandir menu' : 'Recolher menu') + '" data-tip="' + (rail ? 'Expandir menu' : 'Recolher menu') + '" data-kbd="[">' + I.rail + '</button>';
+  return '<div class="shead">' + headMain + tog + mono + '</div>' +
+    '<div class="stools">' +
+      '<a class="ssearch" href="#/busca" data-a="newq" data-tip="Buscar" data-kbd="/">' + I.search + '<span class="dt">Buscar</span><kbd aria-hidden="true">/</kbd></a>' +
+      (canWrite() ? '<button class="btn primary" type="button" data-a="entrada" data-x="' + (lr.name === 'bar' || lr.secao === 'bar' ? 'bar' : '') + '" data-tip="Nova entrada">' + I.plus + '<span class="dt">Nova entrada</span></button>' : '') +
+    '</div>' +
+    '<nav class="snav" aria-label="Adega">' + items.main +
+      (items.admin ? '<div class="ssep" role="separator"></div><span class="slbl">Administração</span>' + items.admin : '') +
+    '</nav>' +
+    '<div class="sfoot">' +
+      navLink('#/config', I.gear, 'Configurações') +
+      navLink('#/ajuda', I.help, 'Ajuda e sobre', { cls: 'sobre', sub: 'v' + VERSION }) +
+    '</div>';
 }
 function routeHash(r) {
   if (r.name === 'grupo') return hrefGroup(r.modo, r.chave, r.secao);
   if (r.name === 'vinho') return '#/v/' + r.id;
+  if (r.name === 'sobre') return '#/ajuda';
   return r.name === 'home' ? '#/' : '#/' + r.name;
 }
 function fotoHtml(m) {
@@ -1821,12 +1903,75 @@ function fotoHtml(m) {
 
 /* ------------------------------------------------------------------ render principal */
 var shell = null;
+var tipTimer = null, tipOpen = false, tipSuppressKey = null;
+function tipKey(el) { return el ? (el.getAttribute('href') || el.getAttribute('data-a') || el.getAttribute('data-tip')) : null; }
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipOpen = false;
+  var t = document.getElementById('rtip');
+  if (!t) return;
+  t.classList.remove('open');
+  if (typeof t.hidePopover === 'function') { try { if (t.matches(':popover-open')) t.hidePopover(); } catch (e) {} }
+}
+function showTip(el) {
+  if (!el || !document.documentElement.classList.contains('rail')) return;
+  if (tipSuppressKey && tipKey(el) === tipSuppressKey) return;
+  var txt = el.getAttribute('data-tip');
+  if (!txt) return;
+  var t = document.getElementById('rtip');
+  if (!t) return;
+  clearTimeout(tipTimer);
+  var kbd = el.getAttribute('data-kbd');
+  t.innerHTML = '<span>' + esc(txt) + '</span>' + (kbd ? '<kbd aria-hidden="true">' + esc(kbd) + '</kbd>' : '');
+  var r = el.getBoundingClientRect(), sr = document.getElementById('side').getBoundingClientRect();
+  var top = Math.max(24, Math.min(window.innerHeight - 24, r.top + r.height / 2));
+  t.style.left = Math.round(sr.right + 8) + 'px';
+  t.style.top = Math.round(top) + 'px';
+  if (typeof t.showPopover === 'function') { try { if (!t.matches(':popover-open')) t.showPopover(); } catch (e) {} }
+  t.classList.add('open');
+  tipOpen = true;
+}
+function toggleRail() {
+  PREF.rail = !isRail();
+  if (PREF.rail) S.ui.adegaOpen = false;
+  savePref();
+  hideTip();
+  render();
+}
 function ensureShell() {
   var app = document.getElementById('app');
   if (shell && document.getElementById('screen')) return;
-  app.innerHTML = '<aside id="side" aria-label="Menu"></aside><div id="screen"></div><div id="detail"></div><div id="dock"></div><div id="layer"></div><div class="toasts" id="toasts" aria-live="polite"></div>';
+  app.innerHTML = '<aside id="side" aria-label="Menu"><div id="side-in"></div><div id="rtip" class="rtip" role="tooltip" popover="manual"></div></aside><div id="screen"></div><div id="detail"></div><div id="dock"></div><div id="layer"></div><div class="toasts" id="toasts" aria-live="polite"></div>';
   shell = true;
   document.getElementById('detail').addEventListener('scroll', onScroll, { passive: true });
+  var side = document.getElementById('side'), tip = document.getElementById('rtip');
+  side.addEventListener('pointerover', function (ev) {
+    var trg = ev.target.closest('[data-tip]');
+    if (!trg) return;
+    if (tipSuppressKey && tipKey(trg) === tipSuppressKey) return;
+    tipSuppressKey = null;
+    showTip(trg);
+  });
+  side.addEventListener('pointerout', function (ev) {
+    var from = ev.target.closest('[data-tip]');
+    if (!from) return;
+    if (ev.relatedTarget && (from.contains(ev.relatedTarget) || (tip && tip.contains(ev.relatedTarget)))) return;
+    clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 90);
+  });
+  document.addEventListener('pointermove', function (ev) {
+    if (!tipSuppressKey) return;
+    var trg = ev.target && ev.target.closest ? ev.target.closest('[data-tip]') : null;
+    if (!trg || tipKey(trg) !== tipSuppressKey) tipSuppressKey = null;
+  }, { passive: true });
+  side.addEventListener('focusin', function (ev) {
+    var trg = ev.target.closest('[data-tip]');
+    if (trg && trg.matches(':focus-visible')) showTip(trg);
+  });
+  side.addEventListener('focusout', function () { hideTip(); });
+  side.addEventListener('scroll', hideTip, true);
+  side.addEventListener('click', function (ev) { tipSuppressKey = tipKey(ev.target.closest('[data-tip]')); hideTip(); });
+  tip.addEventListener('pointerenter', function () { clearTimeout(tipTimer); });
+  tip.addEventListener('pointerleave', function () { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 90); });
 }
 function render() {
   ensureShell();
@@ -1855,8 +2000,8 @@ function render() {
     else if (lr.name === 'ia') html = viewIA();
     else if (lr.name === 'tabela') html = viewTabela();
     else if (lr.name === 'excluidos') html = viewExcluidos();
-    else if (lr.name === 'sobre') html = viewSobre();
-    else if (lr.name === 'ajuda') html = viewAjuda();
+    else if (lr.name === 'config') html = viewConfig();
+    else if (lr.name === 'sobre' || lr.name === 'ajuda') html = viewAjuda();
     else html = viewHome();
   }
   var screenKey = S.phase + ':' + routeKey(lr);
@@ -1866,18 +2011,20 @@ function render() {
   if (showDock && !wide) {
     var t = r.name, bar = t === 'bar';
     dockHtml = '<div class="dock"><nav aria-label="Seções">' +
-      '<a href="#/" data-a="tab" data-x="#/"' + (t === 'home' ? ' aria-current="page"' : '') + '>' + I.home + 'Início</a>' +
-      '<a href="#/vinhos" data-a="tab" data-x="#/vinhos"' + (t === 'vinhos' ? ' aria-current="page"' : '') + '>' + I.glass + 'Vinhos</a>' +
-      '<a href="#/bar" data-a="tab" data-x="#/bar"' + (bar ? ' aria-current="page"' : '') + '>' + I.bar + 'Bar</a>' +
-      '<a href="#/painel" data-a="tab" data-x="#/painel"' + (t === 'painel' ? ' aria-current="page"' : '') + '>' + I.chart + 'Painel</a></nav>' +
+      '<a href="#/" data-a="tab" data-x="#/" aria-label="Início"' + (t === 'home' ? ' aria-current="page"' : '') + '>' + I.home + '<span class="lbl">Início</span></a>' +
+      '<a href="#/vinhos" data-a="tab" data-x="#/vinhos" aria-label="Vinhos"' + (t === 'vinhos' ? ' aria-current="page"' : '') + '>' + I.glass + '<span class="lbl">Vinhos</span></a>' +
+      '<a href="#/bar" data-a="tab" data-x="#/bar" aria-label="Bar"' + (bar ? ' aria-current="page"' : '') + '>' + I.bar + '<span class="lbl">Bar</span></a>' +
+      '<a href="#/painel" data-a="tab" data-x="#/painel" aria-label="Painel"' + (t === 'painel' ? ' aria-current="page"' : '') + '>' + I.chart + '<span class="lbl">Painel</span></a></nav>' +
       (canWrite() ? '<button class="fab" type="button" data-a="entrada" data-x="' + (bar ? 'bar' : '') + '" aria-label="' + (bar ? 'Nova entrada no bar' : 'Nova entrada de vinho') + '">' + I.plus + '</button>' : '') + '</div>';
   } else if (S.phase === 'app' && r.name === 'grupo' && !wide && canWrite()) {
     dockHtml = '<div class="dock solo"><button class="fab" type="button" data-a="entrada" data-x="' + (r.secao === 'bar' ? 'bar' : '') + '" aria-label="' + (r.secao === 'bar' ? 'Nova entrada no bar' : 'Nova entrada de vinho') + '">' + I.plus + '</button></div>';
   } else if (S.phase === 'app' && r.name === 'vinho' && !wide) dockHtml = fichaActions(r.id);
   morph(dock, dockHtml);
-  var root = document.documentElement, dEl = document.getElementById('detail'), sEl = document.getElementById('side');
-  root.classList.toggle('sideon', wide); root.classList.toggle('detailon', det);
-  var dHtml = det ? viewFicha(r.id).replace('id="top"', 'id="dtop"').replace(I.back, I.close).replace('aria-label="Voltar"', 'aria-label="Fechar ficha"') + fichaActions(r.id) : '';
+  var root = document.documentElement, dEl = document.getElementById('detail'), sEl = document.getElementById('side-in');
+  var rail = wide && isRail();
+  root.classList.toggle('sideon', wide); root.classList.toggle('rail', rail); root.classList.toggle('detailon', det);
+  if (!rail) hideTip();
+  var dHtml = det ? viewFicha(r.id, true) + fichaActions(r.id) : '';
   var dKey = det ? r.id : '';
   if (dEl.getAttribute('data-id') !== dKey) { dEl.setAttribute('data-id', dKey); dEl.innerHTML = strip(dHtml); } else morph(dEl, dHtml);
   morph(sEl, wide ? sideHtml(lr) : '');
@@ -2366,10 +2513,12 @@ document.addEventListener('click', function (ev) {
     case 'chip': S.ui.chips[el.getAttribute('data-ck')] = x; render(); break;
     case 'qf': S.ui.qf = x; render(); break;
     case 'try': S.ui.q = x; var qi = document.getElementById('q'); if (qi) qi.value = x; render(); break;
-    case 'theme': PREF.theme = x; savePref(); applyTheme(); renderLayer(); break;
+    case 'theme': PREF.theme = x; savePref(); applyTheme(); render(); renderLayer(); break;
     case 'sync': sync(false).then(function (ok) { if (S.modal) renderLayer(); if (ok) toast('Dados atualizados.'); else if (S.ui.offline) toast(MSG.rede, { err: true }); }); renderLayer(); break;
     case 'sair': leaveModal(function () { closeLayerNow(); toLogin(null); if (!sameHash('#/')) { navIntent = 'tab'; location.replace('#/'); } }); break;
-    case 'adega': switchAdega(x); break;
+    case 'adega': S.ui.adegaOpen = false; switchAdega(x); break;
+    case 'rail': toggleRail(); break;
+    case 'railadega': PREF.rail = false; S.ui.adegaOpen = true; savePref(); hideTip(); render(); break;
     case 'senha': openModal({ kind: 'senha' }); break;
     case 'pessoas': openModal({ kind: 'pessoas' }); break;
     case 'fotoslote': openModal({ kind: 'fotos' }); break;
@@ -2471,10 +2620,16 @@ document.addEventListener('submit', function (ev) {
   API.signIn(email, senha).then(function () { S.ui.loginBusy = false; S.navDepth = 0; return enterApp(); })
     .catch(function (e) { S.ui.loginBusy = false; S.ui.loginErr = e.message; render(); var pw = document.getElementById('l-senha'); if (pw) { pw.select && pw.select(); } });
 });
+document.addEventListener('toggle', function (ev) {
+  if (ev.target && ev.target.classList && ev.target.classList.contains('adega-sw')) S.ui.adegaOpen = !!ev.target.open;
+}, true);
 document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && tipOpen) { hideTip(); return; }
   if (ev.key === 'Escape' && S.modal) { closeModal(); return; }
   if (ev.key === 'Escape' && isWide() && S.phase === 'app' && S.route.name === 'vinho') { goBack(routeHash(S.listRoute || { name: 'vinhos' })); return; }
-  if (ev.key === '/' && S.phase === 'app' && !S.modal && !ev.metaKey && !ev.ctrlKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
+  var shortcutOk = S.phase === 'app' && !S.modal && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName);
+  if (ev.key === '[' && isWide() && shortcutOk) { ev.preventDefault(); toggleRail(); return; }
+  if (ev.key === '/' && shortcutOk) {
     ev.preventDefault();
     if (S.route.name === 'busca') focusSoon('#q'); else go('#/busca');
     return;

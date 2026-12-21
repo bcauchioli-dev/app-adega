@@ -7,6 +7,14 @@
   ],
   "versoes": [
     {
+      "versao": "1.11.1",
+      "data": "2026-12-21",
+      "titulo": "Reforço extra de segurança",
+      "mudancas": [
+        "Nova barreira interna de segurança no navegador (CSP) protegendo contra códigos inesperados. Nada muda no uso."
+      ]
+    },
+    {
       "versao": "1.11.0",
       "data": "2026-12-20",
       "titulo": "Visual renovado e mais espaço no computador",

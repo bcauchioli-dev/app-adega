@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-var VERSION = '1.11.1';
+var VERSION = '1.11.2';
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
 var STYLE_ORDER = ['tinto', 'branco', 'rosé', 'espumante', 'doce/fortificado'];

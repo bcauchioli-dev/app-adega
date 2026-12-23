@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-var VERSION = '1.11.2';
+var VERSION = '1.12.0';
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
 var STYLE_ORDER = ['tinto', 'branco', 'rosé', 'espumante', 'doce/fortificado'];
@@ -226,7 +226,7 @@ function isRail() { return PREF.rail !== false; }
 var S = {
   phase: 'boot', me: null, adegas: [], adegaId: null,
   route: { name: 'home' }, navDepth: 0, scroll: {},
-  ui: { ver: PREF.ver || 'pais', barVer: PREF.barVer || 'cat', chips: {}, q: '', loginErr: null, loginBusy: false, showPw: false,
+  ui: { ver: PREF.ver || 'pais', barVer: PREF.barVer || 'cat', verPais: PREF.verPais === 'regiao' ? 'regiao' : 'tipo', chips: {}, q: '', loginErr: null, loginBusy: false, showPw: false,
         offline: !navigator.onLine, syncedAt: null, syncing: false, bootErr: null, loadingAdega: false, adegaOpen: false },
   modal: null, busy: null, ficha: {}
 };
@@ -346,12 +346,18 @@ function metaLine(p, ctx, noSafra) {
   var a = [];
   if (!noSafra && safra(p)) a.push(safra(p));
   if (p.secao === 'bar') { if (p.categoria && ctx !== 'cat') a.push(p.categoria); if (p.pais) a.push(p.pais); }
+  else if (ctx === 'regiao') { if (p.produtor) a.push(p.produtor); }
   else if (ctx === 'pais') { if (p.regiao) a.push(p.regiao); else if (p.produtor) a.push(p.produtor); }
   else { if (p.pais) a.push(p.pais); if (p.regiao) a.push(p.regiao); }
   return a.join(' · ');
 }
 function nomeUsuario(id) { if (!id) return 'Importação'; if (S.me && id === S.me.id) return meuNome() || 'Você'; return D.nomes.get(id) || 'Administração'; }
 function bucketNicho(n) { var a = Math.floor(n / 100) * 100; return { key: 'n' + a, label: 'Nichos ' + pad(a || 1) + '–' + pad(a + 99), sort: a }; }
+
+/* região é "Região - Sub-região"; a chave do grupo leva o país junto, porque o nome sozinho pode se repetir */
+function regiaoDe(p) { var a = String(p.regiao || '').trim(), i = a.indexOf(' - '); return i < 0 ? { r: a, s: '' } : { r: a.slice(0, i).trim(), s: a.slice(i + 3).trim() }; }
+function chaveRegiao(pais, reg) { return (pais || '—') + '|' + (reg || '—'); }
+function lerChaveRegiao(k) { var i = k.indexOf('|'); return i < 0 ? { pais: k, r: '—' } : { pais: k.slice(0, i), r: k.slice(i + 1) }; }
 
 /* agrupamentos: lista de grupos com contagem de garrafas */
 function groupsFor(mode, ids) {
@@ -366,6 +372,8 @@ function groupsFor(mode, ids) {
   ids.forEach(function (id) {
     var p = prod(id), n = stock(id).length;
     if (mode === 'pais') add(p.pais || '—', p.pais || 'País não informado', p.pais ? 0 : 1, id, n);
+    else if (mode === 'regiao') { var g1 = regiaoDe(p); add(chaveRegiao(p.pais, g1.r), g1.r || 'Região não informada', g1.r ? 0 : 1, id, n); }
+    else if (mode === 'sub') { var g2 = regiaoDe(p); add(g2.s || '—', g2.s || 'Sem sub-região', g2.s ? 0 : 1, id, n); }
     else if (mode === 'avaliacao') { var r = p.avaliacao || ''; var i = esc_.indexOf(r); add(r || '—', r || 'Sem avaliação', i < 0 ? 99 : i, id, n); }
     else if (mode === 'tipo') { var e = p.estilo || ''; var j = STYLE_ORDER.indexOf(e); add(j < 0 ? '—' : e, j < 0 ? 'Outros' : STYLE_NAME[e], j < 0 ? 99 : j, id, n, { color: STYLE_COLOR[e] }); }
     else if (mode === 'cat') add(p.categoria || '—', p.categoria || 'Sem categoria', p.categoria ? 0 : 1, id, n);
@@ -397,6 +405,7 @@ function idsInGroup(mode, key, pool) {
   return pool.filter(function (id) {
     var p = prod(id);
     if (mode === 'pais') return (p.pais || '—') === key;
+    if (mode === 'regiao') return chaveRegiao(p.pais, regiaoDe(p).r) === key;
     if (mode === 'avaliacao') return (p.avaliacao || '—') === key;
     if (mode === 'tipo') return (STYLE_ORDER.indexOf(p.estilo) < 0 ? '—' : p.estilo) === key;
     if (mode === 'cat') return (p.categoria || '—') === key;
@@ -406,6 +415,7 @@ function idsInGroup(mode, key, pool) {
 function groupTitle(mode, key) {
   if (mode === 'abrir') return 'Para abrir logo';
   if (mode === 'pais') return key === '—' ? 'País não informado' : key;
+  if (mode === 'regiao') { var kr = lerChaveRegiao(key); return kr.r === '—' ? 'Região não informada' : kr.r; }
   if (mode === 'avaliacao') return key === '—' ? 'Sem avaliação' : key;
   if (mode === 'tipo') return key === '—' ? 'Outros' : STYLE_NAME[key] || key;
   if (mode === 'cat') return key === '—' ? 'Sem categoria' : key;
@@ -952,8 +962,20 @@ function viewGroup(r) {
   var pool = bar ? X.bar : X.adega;
   var ids = idsInGroup(r.modo, r.chave, pool);
   var title = groupTitle(r.modo, r.chave);
-  var head = topBar(btnBack(bar ? '#/bar' : '#/vinhos'), title, plural(ids.length, bar ? 'item' : 'rótulo', bar ? 'itens' : 'rótulos') + ' · ' + plural(countB(ids), 'garrafa', 'garrafas'), btnSearch(), true);
+  var volta = r.modo === 'regiao' ? hrefGroup('pais', lerChaveRegiao(r.chave).pais) : bar ? '#/bar' : '#/vinhos';
+  var head = topBar(btnBack(volta), title, plural(ids.length, bar ? 'item' : 'rótulo', bar ? 'itens' : 'rótulos') + ' · ' + plural(countB(ids), 'garrafa', 'garrafas'), btnSearch(), true);
   if (!ids.length) return head + '<main class="wrap content">' + emptyState('Nada por aqui', 'Não há garrafas em estoque neste grupo agora.') + '</main>';
+  // dentro de um país com mais de uma região: a mesma lista por tipo, ou as regiões
+  var regs = r.modo === 'pais' ? groupsFor('regiao', ids) : [], temRegs = regs.length > 1;
+  var verPais = temRegs ? seg('verpais', [['tipo', 'Tipo'], ['regiao', 'Região']], S.ui.verPais) : '';
+  if (temRegs && S.ui.verPais === 'regiao') {
+    return head + '<main class="wrap content">' + verPais + '<div class="glist">' + regs.map(function (g) {
+      var subs = groupsFor('sub', g.ids).filter(function (x) { return x.key !== '—'; }).map(function (x) { return x.label; });
+      return '<a class="grow" data-k="' + esc('regiao:' + g.key) + '" href="' + hrefGroup('regiao', g.key) + '"><span class="gt"><span class="gn">' + esc(g.label) + '</span>' +
+        (subs.length ? '<span class="gs">' + esc(subs.slice(0, 3).join(', ') + (subs.length > 3 ? ' e mais ' + (subs.length - 3) : '')) + '</span>' : '') + '</span>' +
+        '<span class="gc">' + nfmt(g.n) + '<span class="sr"> ' + (g.n === 1 ? 'garrafa' : 'garrafas') + '</span></span><span class="chev">' + I.chev + '</span></a>';
+    }).join('') + '</div></main>';
+  }
   var ck = routeKey(r), chip = S.ui.chips[ck] || 'todos';
   var chips = [['todos', 'Todos · ' + countB(ids)]];
   if (!bar && r.modo !== 'avaliacao') escala().forEach(function (e) { var f = ids.filter(function (id) { return prod(id).avaliacao === e; }); if (f.length) chips.push(['a:' + e, e + ' · ' + countB(f)]); });
@@ -968,6 +990,9 @@ function viewGroup(r) {
     if (ps.length) sections.push({ t: 'Passaram da janela', ids: ps });
   } else if (r.modo === 'pais') {
     groupsFor('tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
+  } else if (r.modo === 'regiao') {
+    var porSub = groupsFor('sub', ids).some(function (g) { return g.key !== '—'; });
+    groupsFor(porSub ? 'sub' : 'tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
   } else if (r.modo === 'local' && r.chave.charAt(0) === 'n') {
     sections.push({ t: null, ids: shown.slice().sort(function (a, b) { return firstNicho(a) - firstNicho(b) || cmp(prod(a).nome, prod(b).nome); }) });
   } else if (bar || r.modo === 'local') {
@@ -975,12 +1000,12 @@ function viewGroup(r) {
   } else {
     groupsFor('pais', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
   }
-  var ctx = r.modo === 'pais' ? 'pais' : (bar ? 'cat' : '');
+  var ctx = r.modo === 'pais' || r.modo === 'regiao' ? r.modo : (bar ? 'cat' : '');
   var body = sections.map(function (s) {
     return (s.t ? '<div class="sub-h" data-k="h:' + esc(s.t) + '"><h2 class="' + (s.gold ? 'gold' : '') + '">' + esc(s.t) + '</h2><span>' + plural(countB(s.ids), 'garrafa', 'garrafas') + '</span></div>' : '<div style="height:10px"></div>') +
       '<div class="list" data-k="l:' + esc(s.t || '') + '">' + s.ids.map(function (id) { return wineRow(id, ctx); }).join('') + '</div>';
   }).join('');
-  return head + '<main class="wrap content">' + (chips.length > 2 ? '<div class="chips" role="group" aria-label="Filtros">' + chips.map(function (c) { return '<button class="chip" type="button" data-a="chip" data-x="' + esc(c[0]) + '" data-ck="' + esc(ck) + '" aria-pressed="' + (chip === c[0]) + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>' : '') + body + '</main>';
+  return head + '<main class="wrap content">' + verPais + (chips.length > 2 ? '<div class="chips" role="group" aria-label="Filtros">' + chips.map(function (c) { return '<button class="chip" type="button" data-a="chip" data-x="' + esc(c[0]) + '" data-ck="' + esc(ck) + '" aria-pressed="' + (chip === c[0]) + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>' : '') + body + '</main>';
 }
 function feedIcon(t) {
   if (t === 'consumo') return '<span class="ico c">' + I.glass + '</span>';
@@ -2510,6 +2535,7 @@ document.addEventListener('click', function (ev) {
     case 'retry': enterApp(); break;
     case 'ver': S.ui.ver = x; PREF.ver = x; savePref(); render(); break;
     case 'barver': S.ui.barVer = x; PREF.barVer = x; savePref(); render(); break;
+    case 'verpais': S.ui.verPais = x === 'regiao' ? 'regiao' : 'tipo'; PREF.verPais = S.ui.verPais; savePref(); render(); break;
     case 'chip': S.ui.chips[el.getAttribute('data-ck')] = x; render(); break;
     case 'qf': S.ui.qf = x; render(); break;
     case 'try': S.ui.q = x; var qi = document.getElementById('q'); if (qi) qi.value = x; render(); break;
@@ -2531,6 +2557,7 @@ document.addEventListener('click', function (ev) {
       var dn = { bar: x === 'bar' || er.name === 'bar' || er.secao === 'bar', qtd: 1, estilo: 'tinto', moeda: 'USD' };
       if (er.name === 'grupo' && er.chave && er.chave !== '—') {   // dentro de um grupo, já abre com o que o grupo diz
         if (er.modo === 'pais') dn.pais = er.chave;
+        if (er.modo === 'regiao') { var kr = lerChaveRegiao(er.chave); if (kr.pais !== '—') dn.pais = kr.pais; if (kr.r !== '—') dn.regiao = kr.r; }
         if (er.modo === 'tipo' && STYLE_ONE[er.chave]) dn.estilo = er.chave;
         if (er.modo === 'cat') dn.categoria = er.chave;
       }

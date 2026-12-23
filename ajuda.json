@@ -40,7 +40,7 @@
         },
         {
           "p": "Como vejo a adega por país, tipo, avaliação ou lugar?",
-          "r": ["Na aba Vinhos, escolha País, Avaliação, Tipo ou Local no alto da lista. Toque num grupo para ver os vinhos dele."]
+          "r": ["Na aba Vinhos, escolha País, Avaliação, Tipo ou Local no alto da lista. Toque num grupo para ver os vinhos dele.", "Dentro de um país, escolha Região para ver os vinhos por região, como Bordeaux ou Toscana."]
         },
         {
           "p": "O que é a janela de consumo?",

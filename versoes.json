@@ -1,11 +1,19 @@
 {
   "proximas": [
-    "Regiões padronizadas, para navegar por região dentro de cada país.",
     "Fotos dos destilados.",
     "Relatórios da adega e valor estimado dos vinhos.",
     "Tela para organizar os locais e nichos."
   ],
   "versoes": [
+    {
+      "versao": "1.12.0",
+      "data": "2026-12-23",
+      "titulo": "Vinhos por região",
+      "mudancas": [
+        "Dentro de um país, escolha Região para ver os vinhos por região e sub-região.",
+        "Nomes de regiões padronizados, sem a mesma região escrita de várias formas."
+      ]
+    },
     {
       "versao": "1.11.2",
       "data": "2026-12-23",

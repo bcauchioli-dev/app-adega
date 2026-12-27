@@ -391,19 +391,33 @@ a.card:active{transform:scale(.97)}
 .sheet.ne .nq2{font-size:21px;line-height:1.25}
 .nlk{display:inline-flex;align-items:center;justify-content:center;min-height:44px;font-size:14.5px;font-weight:600;color:var(--gold-fg);cursor:pointer}
 .nfim{margin-top:auto;display:flex;flex-direction:column;align-items:stretch;gap:var(--space-2);text-align:center}
-.nini{display:flex;flex-direction:column;align-items:center;gap:var(--space-2)}
-.nini>.nq{align-self:flex-start;margin-bottom:var(--space-2)}
+.nini{display:flex;flex-direction:column;align-items:stretch;gap:var(--space-3)}
+.nini>.nq{align-self:flex-start;margin-bottom:var(--space-1)}
 .nini>.sugs{align-self:stretch;margin-top:0}
-.nini .eleit{margin:0 0 var(--space-2)}
-.visor{position:relative;display:flex;flex-direction:column;align-items:center;gap:var(--space-3);font-size:16px;cursor:pointer;overflow:hidden}
-.visor svg{width:236px;height:auto}
-.visor img{width:170px;height:218px;object-fit:cover;border-radius:12px}
-.visor.lendo::after{content:"";position:absolute;inset-inline:0;margin-inline:auto;top:0;width:150px;height:2px;background:var(--gold-ui);animation:nler 1.2s var(--ease) infinite alternate}
-@keyframes nler{from{transform:translateY(20px)}to{transform:translateY(200px)}}
+.nini .eleit{margin:0;justify-content:center;text-align:center}
+.ncap{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);padding:var(--space-4) var(--space-4) var(--space-2);border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--card-sh)}
+.visor{position:relative;display:flex;flex-direction:column;align-items:center;gap:var(--space-2);font-size:16px;text-align:center;cursor:pointer}
+.visor b{margin-top:var(--space-1);font-weight:600;color:var(--fg)}
+.vframe{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:12px}
+.vframe::after{content:"";position:absolute;inset-inline:0;margin-inline:auto;top:0;width:92px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--gold-ui),transparent);opacity:.85;pointer-events:none;animation:nscan 3.2s ease-in-out infinite alternate}
+.visor svg{width:188px;height:auto;display:block}
+.visor img{width:144px;height:184px;object-fit:cover;border-radius:12px;display:block}
+.visor.lendo .vframe::after{width:132px;opacity:1;animation:nler 1.1s var(--ease) infinite alternate}
+@keyframes nscan{from{transform:translateY(62px)}to{transform:translateY(150px)}}
+@keyframes nler{from{transform:translateY(16px)}to{transform:translateY(168px)}}
+.vsub{font-size:13px;line-height:1.35;color:var(--muted);max-width:280px;text-wrap:balance}
+.ngal{min-height:40px;font-size:14px}
+.nou{display:flex;align-items:center;gap:var(--space-3);color:var(--muted);font-size:12.5px}
+.nou::before,.nou::after{content:"";flex:1;height:1px;background:var(--line2)}
+.nmais{display:flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:44px;padding:var(--space-2) var(--space-4);border:1px dashed var(--line2);border-radius:12px;background:transparent;color:var(--muted);font-size:13.5px;font-weight:500;text-align:center;transition:border-color .2s var(--ease),background .2s var(--ease),color .2s var(--ease)}
+.nmais:hover{border-color:var(--gold-line);color:var(--gold-fg)}
+.nmais.filled{justify-content:space-between;border-style:solid;border-color:var(--gold-line);background:var(--gold-bg);color:var(--fg);text-align:left}
+.nmais-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nmais-ed{flex:none;font-size:13px;font-weight:600;color:var(--gold-fg)}
 #f-ecam:focus-visible~* .visor{outline:2px solid var(--gold-ui);outline-offset:2px;border-radius:12px}
 #f-egal:focus-visible~* .nlk[for="f-egal"]{outline:2px solid var(--gold-ui);outline-offset:2px;border-radius:6px}
 .nnome,.ned input,.ned textarea,.nfld input,.nfld textarea,.nperg input{width:100%;height:48px;padding:0;border:0;border-bottom:1px solid var(--field-line);border-radius:0;background:none;color:var(--fg);font-size:18px;font-weight:400;-webkit-appearance:none;appearance:none}
-.nnome{height:56px;font-family:var(--serif);font-size:24px;text-align:center}
+.nnome{height:52px;padding:0 var(--space-4);border:1px solid var(--line2);border-radius:12px;background:var(--surface);font-family:var(--serif);font-size:20px;text-align:center}
 .ned textarea{height:auto;min-height:56px;padding:var(--space-2) 0;font-size:16px;line-height:1.45;resize:vertical}
 .ne input:focus,.ne textarea:focus{border-color:var(--gold-ui);outline:0}
 .ne input::placeholder,.ne textarea::placeholder{color:var(--ph);opacity:1}
@@ -754,6 +768,7 @@ html.vt-flat .top,html.vt-flat .dock,html.vt-flat .actions{view-transition-name:
 }
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+  .vframe::after{display:none}
   ::view-transition-old(root),::view-transition-new(root){animation:none!important}
 }
 </style>

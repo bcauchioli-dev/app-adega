@@ -1,7 +1,7 @@
 /* App Adega · service worker
    Guarda o próprio app (HTML, código, fontes e ícones) para abrir mesmo sem internet.
    Os dados vêm sempre do Supabase; a cópia offline dos dados fica no próprio app. */
-var VERSION = '1.14.0';
+var VERSION = '1.14.1';
 var ESPERA = 3000;
 var lentaAte = 0;   // rede lenta há pouco: os próximos arquivos não esperam de novo, e a página sai toda da mesma cópia
 var CACHE = 'adega-' + VERSION;

@@ -6,6 +6,15 @@
   ],
   "versoes": [
     {
+      "versao": "1.14.1",
+      "data": "2026-12-27",
+      "titulo": "Nova entrada mais clara e organizada",
+      "mudancas": [
+        "Na abertura da Nova entrada, a câmera ganhou um cartão com linha de leitura animada e separação clara entre fotografar o rótulo ou escrever o nome.",
+        "Avaliação, preço e observações agora ficam em uma faixa acima do botão Guardar, identificando a nota como “Avaliação …” e com atalho para editar."
+      ]
+    },
+    {
       "versao": "1.14.0",
       "data": "2026-12-27",
       "titulo": "Busca mais completa e listas mais claras",

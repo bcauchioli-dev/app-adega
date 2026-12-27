@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-var VERSION = '1.14.0';
+var VERSION = '1.14.1';
 var FOTO_DIAS = 7;   // validade do link de cada foto; o mesmo link entre aberturas deixa o navegador reaproveitar a imagem
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
@@ -1765,7 +1765,12 @@ function dupProduto(d) {
 function disc(m, t) { return '<button class="disc" type="button" data-a="more" aria-expanded="' + !!m.more + '"><span>' + esc(t) + '</span>' + I.chev + '</button>'; }
 function resumoMais(d) {
   var v = function (k) { return String(d[k] || '').trim(); }, pr = v('preco');
-  return [!d.bar && v('avaliacao'), pr && ((d.moeda === 'BRL' ? 'R$ ' : 'US$ ') + pr), [v('pt_nota'), v('pt_fonte')].filter(Boolean).join(' '), v('notas')].filter(Boolean).join(' · ');
+  return [!d.bar && v('avaliacao') && ('Avaliação ' + v('avaliacao')), pr && ((d.moeda === 'BRL' ? 'R$ ' : 'US$ ') + pr), [v('pt_nota'), v('pt_fonte')].filter(Boolean).join(' '), v('notas')].filter(Boolean).join(' · ');
+}
+function neMaisBtn(m, d, r) {
+  if (m.ed === 'mais') return '';
+  if (r) return '<button class="nmais filled" type="button" data-a="ned" data-x="mais"><span class="nmais-txt">' + esc(r) + '</span><span class="nmais-ed">Editar</span></button>';
+  return '<button class="nmais" type="button" data-a="ned" data-x="mais"><span class="nmais-txt">+ ' + (d.bar ? 'Preço e observações' : 'Avaliação, preço e observações') + '</span></button>';
 }
 function sheetHd(t, serif) { return '<div class="hd"><h2' + (serif ? ' class="serif"' : '') + '>' + esc(t) + '</h2><button class="ib ghost" type="button" data-a="close" aria-label="Fechar">' + I.close + '</button></div>'; }
 function summary(p, meta) { return '<div class="summary">' + thumb(p) + '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)"><span class="nm">' + esc(p.nome) + '</span><span class="meta">' + esc(meta) + '</span></span></div>'; }
@@ -1854,10 +1859,12 @@ function neDup(d) {
 }
 function neInicio(m) {
   var d = m.draft, bar = !!d.bar, nome = neTxt(d, 'nome');
+  var sub = m.fotoUrl ? 'Toque para refazer a foto' : 'Aponte para o rótulo — a IA preenche os dados';
   return '<div class="nini" data-k="ini">' + (formaCadastro() === 'perguntas' ? '<h2 class="nq">' + (bar ? 'O que você vai guardar?' : 'Qual é o vinho?') + '</h2>' : '') +
-    '<label class="visor' + (m.leitura === 'lendo' ? ' lendo' : '') + '" for="f-ecam">' + (m.fotoUrl ? '<img src="' + esc(m.fotoUrl) + '" alt="Foto escolhida">' : NE_GARRAFA) + '<b>' + (m.fotoUrl ? 'Tirar outra foto' : 'Fotografar o rótulo') + '</b></label>' +
-    '<label class="nlk" for="f-egal">Escolher da galeria</label>' + neLeitura(m) +
-    '<input class="nnome" data-f="nome" value="' + esc(d.nome || '') + '" ' + NE_ATTR.nome + ' placeholder="ou escreva o nome" aria-label="' + (bar ? 'Nome do item' : 'Nome do vinho') + '" autocomplete="off">' + sugBox(m, 'sg-nome', ['nome']) +
+    '<div class="ncap"><label class="visor' + (m.leitura === 'lendo' ? ' lendo' : '') + '" for="f-ecam"><span class="vframe">' + (m.fotoUrl ? '<img src="' + esc(m.fotoUrl) + '" alt="Foto escolhida">' : NE_GARRAFA) + '</span><b>' + (m.fotoUrl ? 'Tirar outra foto' : 'Fotografar o rótulo') + '</b><span class="vsub">' + sub + '</span></label>' +
+    '<label class="nlk ngal" for="f-egal">Escolher da galeria</label></div>' + neLeitura(m) +
+    '<div class="nou" aria-hidden="true"><span>ou</span></div>' +
+    '<input class="nnome" data-f="nome" value="' + esc(d.nome || '') + '" ' + NE_ATTR.nome + ' placeholder="' + (bar ? 'Escreva o nome do item' : 'Escreva o nome do vinho') + '" aria-label="' + (bar ? 'Nome do item' : 'Nome do vinho') + '" autocomplete="off">' + sugBox(m, 'sg-nome', ['nome']) +
     '<button class="btn primary block" type="button" data-a="nenome"' + (nome ? '' : ' hidden') + '>Continuar</button></div>' + errLine(m) +
     '<button class="nlk nfim" type="button" data-a="etype" data-x="' + (bar ? '0' : '1') + '">' + (bar ? 'Cadastrar um vinho' : 'Cadastrar item do bar') + '</button>';
 }
@@ -1870,7 +1877,7 @@ function neCartao(m) {
     '<h2>' + pal('nome', 'nome') + '</h2><p>' + pal('produtor', 'produtor') + ' · ' + (d.bar ? '' : pal('regiao', 'região') + ', ') + pal('pais', 'país') + '</p><p class="b">' + (d.bar ? pal('categoria', 'categoria') : pal('safra', 'safra') + ' · ' + pal('estilo', 'tipo')) + ' · ' + pal('qtd') + '</p></div>' +
     (m.leitura && m.leitura !== 'ok' ? neLeitura(m) : '<p class="note ntoque">' + (m.leitura === 'ok' ? 'Rótulo lido. ' : '') + 'Toque numa palavra para corrigir.</p>') + neDup(d) +
     (m.ed && m.ed !== 'mais' ? neEd(m) : '<div class="ncen" data-k="onde"><h3 class="nq2">Onde vai ficar?</h3>' + neOnde(m) + '</div>' + (m.ed === 'mais' ? neEd(m) : '')) + errLine(m) +
-    '<div class="nfim">' + neBotao(m) + (m.ed === 'mais' ? '' : '<button class="nlk" type="button" data-a="ned" data-x="mais">' + (r ? esc(r) : (d.bar ? '' : 'Avaliação, ') + (d.bar ? 'Preço' : 'preço') + ' e observações') + '</button>') + '</div>';
+    '<div class="nfim">' + neMaisBtn(m, d, r) + neBotao(m) + '</div>';
 }
 function nePerguntas(m) {
   var d = m.draft, ps = nePasso(m), lista = nePassos(m), i = ps === 'fim' ? lista.length : lista.indexOf(ps);
@@ -1890,7 +1897,7 @@ function nePerguntas(m) {
   var r = resumoMais(d);
   return '<div class="nbarra" data-k="barra" role="progressbar" aria-label="Andamento" aria-valuemin="0" aria-valuemax="' + lista.length + '" aria-valuenow="' + i + '"><i style="width:' + Math.round((i + 1) / (lista.length + 1) * 100) + '%"></i></div>' + ditos + (m.leitura === 'ok' ? '' : neLeitura(m)) + neDup(d) +
     '<div class="nperg" data-k="p-' + ps + '"><h2 class="nq">' + q + '</h2>' + c + '</div>' + errLine(m) +
-    (ps === 'fim' ? '<div class="nfim">' + neBotao(m) + (m.ed === 'mais' ? '' : '<button class="nlk" type="button" data-a="ned" data-x="mais">' + (r ? esc(r) : (d.bar ? 'Preço' : 'Avaliação, preço') + ' e observações') + '</button>') + '</div>' : '');
+    (ps === 'fim' ? '<div class="nfim">' + neMaisBtn(m, d, r) + neBotao(m) + '</div>' : '');
 }
 function neFeito(m) {
   var d = m.draft, f = m.feito, o = neDestino(d);

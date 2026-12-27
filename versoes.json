@@ -6,6 +6,53 @@
   ],
   "versoes": [
     {
+      "versao": "1.13.1",
+      "data": "2026-12-26",
+      "titulo": "Mais estabilidade e leitura melhor",
+      "mudancas": [
+        "Ajuda e sobre não ficam mais tentando recarregar sem parar quando há erro; agora mostram um botão para tentar de novo.",
+        "Sair da conta limpa melhor os dados guardados no aparelho, evitando restos de sessão anterior em aparelhos compartilhados.",
+        "Abertura mais segura quando o servidor responde com erro temporário ou a conexão cai no meio do carregamento.",
+        "Contraste reforçado no tema claro e no escuro, barra de status mais legível no iPhone e janelas que respeitam o teclado virtual e o foco por teclado."
+      ]
+    },
+    {
+      "versao": "1.13.0",
+      "data": "2026-12-25",
+      "titulo": "Cadastro novo, mais leve",
+   "mudancas": [
+    "Nova entrada redesenhada: fotografe o rótulo ou escreva o nome, confira o vinho e diga onde ele vai ficar.",
+    "Ao guardar, dá para cadastrar outro em seguida, abrir a ficha ou desfazer, se algo saiu errado.",
+    "A leitura do rótulo não troca mais o tipo que você já escolheu."
+   ]
+  },
+  {
+   "versao": "1.12.3",
+      "data": "2026-12-25",
+      "titulo": "Fotos mais rápidas",
+      "mudancas": [
+        "As fotos aparecem assim que o app abre, sem esperar novos links a cada vez."
+      ]
+    },
+    {
+      "versao": "1.12.2",
+      "data": "2026-12-25",
+      "titulo": "Abre com sinal fraco",
+      "mudancas": [
+        "Com a internet muito lenta, o app abre com a última cópia guardada em vez de ficar esperando."
+      ]
+    },
+    {
+      "versao": "1.12.1",
+      "data": "2026-12-25",
+      "titulo": "Mais firme com internet instável",
+      "mudancas": [
+        "Se a conexão cair logo depois de guardar um vinho, o app avisa que ele já foi guardado, em vez de mostrar erro.",
+        "Depois de uma falha rápida de rede, o app se reconecta quando você tenta de novo, e uma instabilidade do servidor não pede mais para entrar outra vez.",
+        "O aviso de que uma garrafa já saiu do estoque agora fica na tela para você ler."
+      ]
+    },
+    {
       "versao": "1.12.0",
       "data": "2026-12-23",
       "titulo": "Vinhos por região",

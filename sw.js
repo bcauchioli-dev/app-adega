@@ -1,11 +1,13 @@
 /* App Adega · service worker
    Guarda o próprio app (HTML, código, fontes e ícones) para abrir mesmo sem internet.
    Os dados vêm sempre do Supabase; a cópia offline dos dados fica no próprio app. */
-var VERSION = '1.12.0';
+var VERSION = '1.13.1';
+var ESPERA = 3000;
+var lentaAte = 0;   // rede lenta há pouco: os próximos arquivos não esperam de novo, e a página sai toda da mesma cópia
 var CACHE = 'adega-' + VERSION;
 var SHELL = ['./', './app.js', './config.js', './manifest.webmanifest', './versoes.json', './ajuda.json',
   './fonts/spectral-400.woff2', './fonts/spectral-400i.woff2', './fonts/spectral-500.woff2', './fonts/manrope-var.woff2',
-  './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon-32.png'];
+  './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon-32.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {
@@ -19,9 +21,12 @@ self.addEventListener('activate', function (e) {
   }).then(function () { return self.clients.claim(); }));
 });
 
-function clean(res) {
-  if (!res.redirected) return res;
-  return res.blob().then(function (b) { return new Response(b, { status: res.status, statusText: res.statusText, headers: res.headers }); });
+function tipoOk(res, nav, pathname) {
+  var ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ct) return true;
+  if (/\.(js|webmanifest)$/.test(pathname) && ct.indexOf('text/html') >= 0) return false;
+  if ((nav || /\.html$/.test(pathname)) && ct.indexOf('text/html') < 0) return false;
+  return true;
 }
 
 self.addEventListener('fetch', function (e) {
@@ -33,12 +38,27 @@ self.addEventListener('fetch', function (e) {
   var code = nav || /\.(js|webmanifest|html)$/.test(url.pathname);
   if (code) {
     var key = nav ? './' : url.pathname;
-    e.respondWith(fetch(new Request(url.href.split('#')[0], { cache: 'no-cache', credentials: 'same-origin' })).then(clean).then(function (res) {
-      if (res.ok) { var copy = res.clone(); caches.open(CACHE).then(function (c) { c.put(key, copy); }); }
-      return res;
-    }).catch(function () {
-      return caches.open(CACHE).then(function (c) { return c.match(key, { ignoreSearch: true }).then(function (r) { return r || c.match('./'); }); });
-    }));
+    var guardada = function (reserva) {
+      return caches.open(CACHE).then(function (c) { return c.match(key, { ignoreSearch: true }).then(function (r) { return r || (reserva ? c.match('./') : undefined); }); });
+    };
+    var chegou = false, tid = null;
+    var rede = fetch(new Request(url.href.split('#')[0], { cache: 'no-cache', credentials: 'same-origin' })).then(function (res) {
+      if (!res.ok) throw new Error('http');
+      if (!tipoOk(res, nav, url.pathname)) throw new Error('tipo');
+      return res.arrayBuffer().then(function (buf) {
+        var fresh = new Response(buf, { status: res.status, statusText: res.statusText, headers: res.headers });
+        return caches.open(CACHE).then(function (c) { return c.put(key, fresh.clone()); }).catch(function () {}).then(function () {
+          chegou = true;
+          clearTimeout(tid);
+          return fresh;
+        });
+      });
+    });
+    rede.catch(function () { clearTimeout(tid); });
+    // Sinal fraco: a rede tem ESPERA ms; depois disso abre com a cópia guardada e a rede segue atualizando por trás.
+    var demora = new Promise(function (ok) { tid = setTimeout(ok, Date.now() < lentaAte ? 0 : ESPERA); }).then(function () { return guardada(false); }).then(function (r) { if (r && !chegou) lentaAte = Date.now() + 15000; return r || rede; });
+    e.waitUntil(rede.catch(function () {}));
+    e.respondWith(Promise.race([rede, demora]).catch(function () { return guardada(true); }));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(function (hit) {

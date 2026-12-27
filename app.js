@@ -3,7 +3,8 @@
 (function () {
 'use strict';
 
-var VERSION = '1.12.0';
+var VERSION = '1.13.1';
+var FOTO_DIAS = 7;   // validade do link de cada foto; o mesmo link entre aberturas deixa o navegador reaproveitar a imagem
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
 var STYLE_ORDER = ['tinto', 'branco', 'rosé', 'espumante', 'doce/fortificado'];
@@ -96,6 +97,8 @@ var MSG = {
   sem_permissao: 'Seu acesso não permite editar este item.',
   produto_inexistente: 'Este item não foi encontrado.',
   campo_nao_permitido: 'Campo não permitido.',
+  desfazer_entrada_tarde: 'Não dá mais para desfazer por aqui. Peça a quem administra a adega para excluir.',
+  desfazer_entrada_mudou: 'Não dá mais para desfazer: esse rótulo já teve outro registro depois.',
   motivo_obrigatorio: 'Escreva o motivo da exclusão (até 280 letras).',
   restaurar_nicho_ocupado: 'Não dá para restaurar agora: o nicho onde a garrafa estava já recebeu outra. Mova a outra garrafa e tente de novo.',
   nicho_ocupado: 'Não dá para desfazer: o nicho já recebeu outra garrafa. A garrafa continua como consumida.',
@@ -122,6 +125,7 @@ var API = (function () {
   var sess = store(KEY) || null;
   var refreshing = null;
   var onExpired = null;
+  var authGen = 0;
   function persist(s) { sess = s; store(KEY, s || null); }
   function base() { return String(CFG.supabaseUrl || '').replace(/\/+$/, ''); }
   function toError(status, body) {
@@ -160,13 +164,19 @@ var API = (function () {
   function refresh() {
     if (!sess) return Promise.reject(new ApiError('sessao', MSG.sessao, 401));
     if (!refreshing) {
+      var gen = authGen;
       refreshing = raw('/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: hdr({ 'Content-Type': 'application/json' }, false), body: JSON.stringify({ refresh_token: sess.refresh_token }) })
-        .then(function (b) { persist(normSession(b)); return sess; })
+        .then(function (b) {
+          if (gen !== authGen) throw new ApiError('sessao', MSG.sessao, 401);
+          persist(normSession(b)); return sess;
+        })
         .catch(function (e) {
-          if (e.kind !== 'rede') { persist(null); if (onExpired) onExpired(); throw new ApiError('sessao', MSG.sessao, 401); }
+          if (gen !== authGen) throw new ApiError('sessao', MSG.sessao, 401);
+          // só a recusa do token encerra a sessão; servidor instável (429, 5xx) mantém a pessoa dentro, com a cópia guardada
+          if (e.status === 400 || e.status === 401 || e.status === 403) { persist(null); if (onExpired) onExpired(); throw new ApiError('sessao', MSG.sessao, 401); }
           throw e;
         })
-        .finally(function () { refreshing = null; });
+        .finally(function () { if (gen === authGen) refreshing = null; });
     }
     return refreshing;
   }
@@ -184,12 +194,15 @@ var API = (function () {
   }
   return {
     session: function () { return sess; },
+    authGen: function () { return authGen; },
     onExpired: function (fn) { onExpired = fn; },
     signIn: function (email, password) {
+      authGen++; refreshing = null;
       return raw('/auth/v1/token?grant_type=password', { method: 'POST', headers: hdr({ 'Content-Type': 'application/json' }, false), body: JSON.stringify({ email: email, password: password }) })
         .then(function (b) { persist(normSession(b)); return sess; });
     },
     signOut: function () {
+      authGen++; refreshing = null;
       var s = sess; persist(null);
       if (!s) return Promise.resolve();
       return fetch(base() + '/auth/v1/logout', { method: 'POST', headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + s.access_token } }).catch(function () {});
@@ -211,7 +224,7 @@ var API = (function () {
     upload: function (path, blob) { return authed('/storage/v1/object/fotos/' + path, { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', 'x-upsert': 'false', 'cache-control': '31536000' }, body: blob }); },
     sign: function (paths) {
       if (!paths.length) return Promise.resolve([]);
-      return authed('/storage/v1/object/sign/fotos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600, paths: paths }) });
+      return authed('/storage/v1/object/sign/fotos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresIn: FOTO_DIAS * 86400, paths: paths }) });
     },
     signedUrl: function (rel) { return /^https?:/.test(rel) ? rel : base() + '/storage/v1' + rel; }
   };
@@ -475,7 +488,7 @@ function morphChildren(from, to) {
 function patch(a, b) {
   if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
   var i, at;
-  for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (!b.hasAttribute(at)) a.removeAttribute(at); }
+  for (i = a.attributes.length - 1; i >= 0; i--) { at = a.attributes[i].name; if (at !== 'data-st' && !b.hasAttribute(at)) a.removeAttribute(at); }   // data-st: estado da célula na edição em massa, que só tbSave muda
   for (i = 0; i < b.attributes.length; i++) { at = b.attributes[i]; if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value); }
   if (a.nodeName === 'TEXTAREA' || a.nodeName === 'INPUT') return;
   morphChildren(a, b);
@@ -547,6 +560,10 @@ function transition(dir, fn, flat) {
   if (t.ready) t.ready.catch(function () {});
   t.finished.then(done, done);
 }
+function limpaErroJson() {
+  if (S.ajuda && S.ajuda.erro) delete S.ajuda;
+  if (S.versoes && S.versoes.erro) delete S.versoes;
+}
 window.addEventListener('hashchange', function () {
   var hadLayer = layer.state !== 'closed';
   S.modal = null;
@@ -560,6 +577,7 @@ window.addEventListener('hashchange', function () {
   navIntent = null;
   if (prev.name !== 'vinho') S.listRoute = prev;
   S.route = next;
+  if (next.name === 'ajuda' || next.name === 'sobre') limpaErroJson();
   if (S.phase !== 'app') { if (hadLayer) closeLayerNow(); return render(); }
   if (isWide() && (next.name === 'vinho' || (prev.name === 'vinho' && S.listRoute && routeKey(next) === routeKey(S.listRoute)))) {
     if (hadLayer) closeLayerNow();
@@ -589,6 +607,14 @@ var layer = { state: 'closed', type: null, timer: null, lastFocus: null };
 var scrollLockY = 0;
 function lockScroll() { if (document.body.classList.contains('locked')) return; scrollLockY = window.scrollY; document.body.style.top = (-scrollLockY) + 'px'; document.body.classList.add('locked'); }
 function unlockScroll() { if (!document.body.classList.contains('locked')) return; document.body.classList.remove('locked'); document.body.style.top = ''; window.scrollTo(0, scrollLockY); }
+function setBgInert(on) {
+  var hasInert = 'inert' in HTMLElement.prototype;
+  ['side', 'screen', 'detail', 'dock'].forEach(function (id) {
+    var el = document.getElementById(id); if (!el) return;
+    if (hasInert) { el.inert = !!on; }
+    else if (on) el.setAttribute('aria-hidden', 'true'); else el.removeAttribute('aria-hidden');
+  });
+}
 function layerType(m) { return m.kind === 'menu' ? 'drawer' : m.kind === 'foto' ? 'viewer' : 'sheet'; }
 function clearToasts() {
   var box = document.getElementById('toasts'); if (!box) return;
@@ -606,8 +632,10 @@ function closeModal(fromHistory) {
   if (!S.modal) return;
   S.modal = null;
   if (!fromHistory && history.state && history.state.modal) { try { history.back(); } catch (e) {} }
+  setBgInert(false);
   renderLayer();
-  if (layer.lastFocus && layer.lastFocus.focus) { try { layer.lastFocus.focus({ preventScroll: true }); } catch (e) {} }
+  var lf = layer.lastFocus; layer.lastFocus = null;
+  if (lf && document.contains(lf) && lf.focus) { try { lf.focus({ preventScroll: true }); } catch (e) {} }
 }
 function renderLayer(opts) {
   var el = document.getElementById('layer'); if (!el) return;
@@ -622,12 +650,12 @@ function renderLayer(opts) {
   }
   clearTimeout(layer.timer);
   var t = layerType(S.modal), html = modalHtml(S.modal);
-  if (S.modal.lidos) Object.keys(S.modal.lidos).forEach(function (k) { html = html.replace('data-f="' + k + '"', 'data-f="' + k + '" data-lido="1"'); });
   if (layer.state !== 'open' || layer.type !== t) {
     var swap = layer.state === 'open';
     el.innerHTML = strip(html);
     layer.state = 'open'; layer.type = t;
     lockScroll();
+    setBgInert(true);
     var node = el.firstElementChild;
     if (swap) node.classList.add('swap');
     void node.offsetWidth;
@@ -650,6 +678,7 @@ function closeLayerNow() {
   clearTimeout(layer.timer);
   var el = document.getElementById('layer'); if (el) el.innerHTML = '';
   layer.state = 'closed'; layer.type = null;
+  setBgInert(false);
   unlockScroll();
 }
 /* sai de uma folha ou do menu e só então navega (o voltar do aparelho continua coerente) */
@@ -705,11 +734,24 @@ function applyAdegaData(o) {
 function snapshot() {
   store(cacheKey(S.adegaId), { at: S.ui.syncedAt, produtos: Array.from(D.produtos.values()), garrafas: Array.from(D.garrafas.values()), locais: Array.from(D.locais.values()),
     movs: D.movs, alts: D.alts, nomes: Array.from(D.nomes, function (e) { return { id: e[0], nome: e[1] }; }), membros: D.membros, noticias: D.noticias, cons: D.cons });
-  store(cacheKey('meta'), { me: S.me, adegas: S.adegas, adegaId: S.adegaId });
+  store(cacheKey('meta'), { me: S.me, adegas: S.adegas, adegaId: S.adegaId, formas: S.formas });
+}
+function loadFormas(strict) {
+  var gen = API.authGen();
+  return API.select('adegas', 'select=id,forma_cadastro').then(function (rows) {
+    if (API.authGen() !== gen) return;
+    if (rows) {
+      var prev = JSON.stringify(S.formas || {});
+      var next = {}; rows.forEach(function (a) { next[a.id] = a.forma_cadastro; });
+      S.formas = next;
+      if (S.me && S.adegaId && prev !== JSON.stringify(next)) store(cacheKey('meta'), { me: S.me, adegas: S.adegas, adegaId: S.adegaId, formas: S.formas });
+    }
+  }).catch(function (e) { if (strict && API.authGen() === gen && (e.kind === 'rede' || e.kind === 'sessao')) throw e; });
 }
 function loadMe() {
-  var s = API.session();
-  return Promise.all([API.select('perfis', 'select=id,nome,is_admin&id=eq.' + s.user.id), API.rpc('resumo_adegas', {})]).then(function (r) {
+  var s = API.session(), gen = API.authGen();
+  return Promise.all([API.select('perfis', 'select=id,nome,is_admin&id=eq.' + s.user.id), API.rpc('resumo_adegas', {}), loadFormas(true)]).then(function (r) {   // sem a 0013, todas ficam no cartão
+    if (API.authGen() !== gen) return;
     var p = r[0][0];
     S.me = { id: s.user.id, email: s.user.email, nome: (p && p.nome) || String(s.user.email || '').split('@')[0], is_admin: !!(p && p.is_admin) };
     S.adegas = r[1] || [];
@@ -724,6 +766,7 @@ function pickAdega() {
 var ICOLS = 'id,produto_id,campo,valor_sugerido,fonte_url,fonte_titulo,motivo,status,criado_em';
 function loadAdega(id) {
   var q = 'adega_id=eq.' + id, adm = !!(S.me && S.me.is_admin);
+  var gen = API.authGen(), uid = S.me && S.me.id;
   var vazio = function (e) { if (e.kind === 'rede' || e.kind === 'sessao') throw e; return []; };
   return Promise.all([
     API.selectAll('produtos', 'select=' + PCOLS + '&' + q + '&order=id.asc'),
@@ -740,7 +783,7 @@ function loadAdega(id) {
     adm ? API.select('sugestoes_app', 'select=id,adega_id,autor,texto,status,nota_interna,criado_em&order=criado_em.desc&limit=300').catch(vazio) : [],
     adm ? API.select('sugestoes_ia', 'select=' + ICOLS + '&' + q + '&status=eq.pendente&order=criado_em.desc&limit=500').catch(vazio) : []
   ]).then(function (r) {
-    if (id !== S.adegaId) return;
+    if (API.authGen() !== gen || !S.me || S.me.id !== uid || id !== S.adegaId) return;
     applyAdegaData({ produtos: r[0], garrafas: r[1], locais: r[2], movs: r[3], alts: r[4], nomes: r[5], membros: r[6], noticias: r[7], cons: r[8] });
     D.sugs = r[9] || []; D.ia = (r[10] || []).filter(function (x) { return D.produtos.has(x.produto_id); });   // sugestão de rótulo excluído não conta
     S.ui.syncedAt = new Date().toISOString(); S.ui.offline = false;
@@ -748,7 +791,10 @@ function loadAdega(id) {
     signPhotos();
   });
 }
-function refreshResumo() { return API.rpc('resumo_adegas', {}).then(function (r) { S.adegas = r || S.adegas; }).catch(function () {}); }
+function refreshResumo() {
+  var gen = API.authGen();
+  return Promise.all([API.rpc('resumo_adegas', {}).then(function (r) { if (API.authGen() === gen) S.adegas = r || S.adegas; }).catch(function () {}), loadFormas(false)]);
+}
 function sync(silent) {
   if (!S.adegaId || S.ui.syncing) return Promise.resolve();
   S.ui.syncing = true; if (!silent) render();
@@ -756,7 +802,25 @@ function sync(silent) {
     .catch(function (e) { S.ui.syncing = false; if (e.kind === 'rede') S.ui.offline = true; else if (e.kind === 'sessao') { toLogin(MSG.sessao); return false; } else if (!silent) toast(e.message, { err: true }); render(); return false; });
 }
 function thumbPath(path) { return String(path).replace(/\.jpe?g$/i, '') + '.p.jpg'; }
+// Links das fotos guardados no aparelho, por usuário. Saem ao sair da conta. Só links válidos: nem blob, nem foto ausente.
+function fotosKey() { return 'adega.fotos.v1.' + S.me.id; }
+function guardaFotos() {
+  if (!S.me) return;
+  var o = {}, now = Date.now();
+  for (var k in D.fotos) { var f = D.fotos[k]; if (f.url && !/^blob:/.test(f.url) && f.exp > now + 60000) o[k] = f; }
+  store(fotosKey(), o);
+}
+function leFotos() {
+  var o = (S.me && store(fotosKey())) || {}, now = Date.now();
+  for (var k in o) if (!D.fotos[k] && o[k] && o[k].exp > now + 60000) D.fotos[k] = o[k];
+}
+var fotoErro = {}, fotoT = null;
+document.addEventListener('error', function (e) {   // link guardado que o servidor não aceita mais: pede outro, uma vez por foto
+  var t = e.target; if (!t || t.nodeName !== 'IMG' || !navigator.onLine || S.phase !== 'app') return;
+  for (var k in D.fotos) if (D.fotos[k].url === t.src && !/^blob:/.test(t.src) && !fotoErro[k]) { fotoErro[k] = 1; delete D.fotos[k]; guardaFotos(); clearTimeout(fotoT); fotoT = setTimeout(function () { if (S.phase === 'app') signPhotos(); }, 300); return; }
+}, true);
 function signPhotos() {
+  leFotos();
   var paths = []; var now = Date.now();
   D.produtos.forEach(function (p) {
     if (!p.foto_path) return;
@@ -764,8 +828,11 @@ function signPhotos() {
   });
   if (!paths.length) return;
   var chunks = []; for (var i = 0; i < paths.length; i += 100) chunks.push(paths.slice(i, i + 100));
+  var d = D;   // sair da conta troca D: resposta atrasada não pode cair no perfil de quem entrou depois
   Promise.all(chunks.map(function (c) { return API.sign(c).catch(function () { return []; }); })).then(function (all) {
-    all.forEach(function (res) { (res || []).forEach(function (r) { D.fotos[r.path] = { url: r.signedURL ? API.signedUrl(r.signedURL) : null, exp: Date.now() + 3500000 }; }); });
+    if (D !== d) return;
+    all.forEach(function (res) { (res || []).forEach(function (r) { D.fotos[r.path] = r.signedURL ? { url: API.signedUrl(r.signedURL), exp: Date.now() + (FOTO_DIAS * 86400 - 3600) * 1000 } : { url: null, exp: Date.now() + 3500000 }; }); });
+    guardaFotos();
     render(); if (S.modal) renderLayer();
   });
 }
@@ -777,19 +844,35 @@ function fotoUrl(p, small) {
 }
 function loadFicha(id) {
   var p = prod(id); if (!p) return;
+  var gen = API.authGen(), uid = S.me && S.me.id, adega = S.adegaId;
   var gids = []; D.garrafas.forEach(function (g) { if (g.produto_id === id) gids.push(g.id); });
   var reqs = [API.select('produtos', 'select=id,extra&id=eq.' + id), API.select('alteracoes', 'select=' + ACOLS + '&produto_id=eq.' + id + '&order=criado_em.desc&limit=50')];
   if (gids.length) reqs.push(API.select('movimentos', 'select=' + MCOLS + '&garrafa_id=in.(' + gids.join(',') + ')&order=criado_em.desc&limit=200'));
   Promise.all(reqs).then(function (r) {
+    if (API.authGen() !== gen || !S.me || S.me.id !== uid || S.adegaId !== adega) return;
     S.ficha[id] = { extra: (r[0][0] && r[0][0].extra) || {}, alts: r[1] || [], movs: r[2] || [] };
     if (S.route.name === 'vinho' && S.route.id === id) render();
   }).catch(function () {});
 }
 
 /* ------------------------------------------------------------------ fluxo de entrada */
+function clearUserCaches() {
+  try {
+    var rm = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && /^adega\.(cache|fotos)\.v1\./.test(k)) rm.push(k);
+    }
+    rm.forEach(function (k) { localStorage.removeItem(k); });
+  } catch (e) {}
+  PREF.buscas = []; savePref();
+}
 function toLogin(msg) {
   API.signOut();
-  S.phase = 'login'; S.me = null; S.adegas = []; S.adegaId = null; S.ui.loginErr = msg || null; S.ui.loginBusy = false;
+  clearUserCaches();
+  S.phase = 'login'; S.me = null; S.adegas = []; S.formas = {}; S.adegaId = null; S.ui.loginErr = msg || null; S.ui.loginBusy = false;
+  S.excl = null; S.listRoute = null; S.ui.tb = null; S.ui.qf = null; S.ui.adegaOpen = false; S.ui.semIA = false; S.ui.semLeitor = false;
+  fotoErro = {}; clearTimeout(fotoT);
   S.modal = null; closeLayerNow();
   if (history.state && history.state.modal) { try { history.replaceState(null, ''); } catch (e) {} }
   D = { produtos: new Map(), garrafas: new Map(), locais: new Map(), movs: [], alts: [], nomes: new Map(), membros: [], fotos: {}, noticias: [], cons: [], sugs: [], ia: [] };
@@ -799,16 +882,20 @@ function toLogin(msg) {
 }
 API.onExpired(function () { if (S.phase === 'app') toLogin(MSG.sessao); });
 function enterApp() {
+  var gen = API.authGen();
   S.phase = 'loading'; transition('fade', render);
   return loadMe().then(function () {
+    if (API.authGen() !== gen) return;
     S.adegaId = pickAdega();
     if (!S.adegaId) { S.phase = 'noadega'; transition('fade', render); return; }
     return loadAdega(S.adegaId).then(function () {
+      if (API.authGen() !== gen) return;
       S.phase = 'app'; S.route = parseHash();
       transition('fade', function () { render(); window.scrollTo(0, 0); });
       if (S.route.name === 'vinho') loadFicha(S.route.id);
     });
   }).catch(function (e) {
+    if (API.authGen() !== gen) return;
     if (e.kind === 'sessao') return toLogin(MSG.sessao);
     S.phase = 'erro'; S.ui.bootErr = e.message; render();
   });
@@ -816,6 +903,7 @@ function enterApp() {
 function switchAdega(id) {
   if (id === S.adegaId) { closeModal(); return; }
   leaveModal(function () {
+    var gen = API.authGen();
     S.adegaId = id; PREF.adega = PREF.adega || {}; PREF.adega[S.me.id] = id; savePref();
     var snap = store(cacheKey(id));
     S.ui.loadingAdega = !snap; S.ficha = {}; S.ui.chips = {}; S.navDepth = 0;
@@ -823,7 +911,7 @@ function switchAdega(id) {
     if (snap) S.ui.syncedAt = snap.at;
     if (!sameHash('#/')) { navIntent = 'tab'; location.replace('#/'); }
     else transition('fade', function () { closeLayerNow(); render(); window.scrollTo(0, 0); }, true);
-    loadAdega(id).then(function () { S.ui.loadingAdega = false; render(); }).catch(function (e) { S.ui.loadingAdega = false; toast(e.message, { err: true }); render(); });
+    loadAdega(id).then(function () { if (API.authGen() !== gen) return; S.ui.loadingAdega = false; render(); }).catch(function (e) { if (API.authGen() !== gen) return; S.ui.loadingAdega = false; toast(e.message, { err: true }); render(); });
   });
 }
 
@@ -1102,7 +1190,7 @@ function viewFicha(id, inDetail) {
       var f0 = (p.janela_inicio - lo) / span * 100, f1 = (p.janela_fim - lo) / span * 100, nw = (YEAR - lo) / span * 100;
       var yStep = span > 20 ? 5 : span > 10 ? 2 : 1, tstep = (yStep / span * 100).toFixed(2) + '%';
       bar = '<div class="win" role="img" aria-label="' + esc('Janela de ' + p.janela_inicio + ' a ' + p.janela_fim + '; hoje é ' + YEAR) + '"><div class="wl">' + winLabel(nw, 'hoje', 'now-l') + '</div>' +
-        '<div class="track" style="--tstep:' + tstep + '"><span class="fill" style="left:' + f0.toFixed(1) + '%;width:' + (f1 - f0).toFixed(1) + '%;background:' + (j.k === 'passou' || j.k === 'ultimo' ? 'var(--gold)' : j.k === 'guardar' ? 'var(--blue)' : 'var(--ok)') + '"></span><span class="now" style="left:' + nw.toFixed(1) + '%"></span></div>' +
+        '<div class="track" style="--tstep:' + tstep + '"><span class="fill" style="left:' + f0.toFixed(1) + '%;width:' + (f1 - f0).toFixed(1) + '%;background:' + (j.k === 'passou' || j.k === 'ultimo' ? 'var(--gold-ui)' : j.k === 'guardar' ? 'var(--blue)' : 'var(--ok)') + '"></span><span class="now" style="left:' + nw.toFixed(1) + '%"></span></div>' +
         '<div class="wl">' + (f1 - f0 < 16 ? winLabel((f0 + f1) / 2, p.janela_inicio + '–' + p.janela_fim) : winLabel(f0, p.janela_inicio) + winLabel(f1, p.janela_fim)) + '</div></div>';
     }
     win = '<section class="sec"><div class="sec-h"><h2>Janela de consumo</h2><span class="jinfo">' + esc(j.f) + '</span></div>' + bar +
@@ -1270,7 +1358,7 @@ function viewPainel() {
   var head = topBar(btnMenu(), 'Painel', (adegaAtual() || {}).nome, '', true);
   var w = { ponto: 0, ultimo: 0, passou: 0, guardar: 0, sem: 0 };
   A.forEach(function (id) { var k = janela(prod(id)).k; if (w[k] != null) w[k] += stock(id).length; });
-  var segs = [['ponto', 'var(--ok)', 'no ponto'], ['ultimo', 'var(--gold)', 'último ano'], ['passou', 'var(--wine)', 'passaram'], ['guardar', 'var(--blue)', 'a guardar'], ['sem', 'var(--faint)', 'sem janela']];
+  var segs = [['ponto', 'var(--ok)', 'no ponto'], ['ultimo', 'var(--gold-ui)', 'último ano'], ['passou', 'var(--wine)', 'passaram'], ['guardar', 'var(--blue)', 'a guardar'], ['sem', 'var(--faint)', 'sem janela']];
   var ringsH = segs.map(function (s) {
     var v = w[s[0]]; if (!v) return '';
     var pct = Math.round(100 * v / (nA || 1)), c = 100.53, d = (c * v / (nA || 1)).toFixed(1);
@@ -1414,8 +1502,8 @@ function pedirIA(pid, manual) {
     if (manual) toast(r && r.motivo === 'ja_tem' ? 'Este vinho já recebeu sugestões da IA.' : 'A IA não achou nada com fonte verificável.');
   }).catch(function (e) {
     if (e && e.kind === 'sessao') return;
-    if (e && (e.status === 404 || e.kind === 'rede')) S.ui.semIA = true;
-    if (manual) toast(e && e.kind === 'leitura_limite' ? MSG.leitura_limite : e && e.status === 404 ? 'A função da IA ainda não está instalada no servidor.' : 'A IA não respondeu agora. Tente de novo mais tarde.', { err: true });
+    if (e && e.status === 404 && e.kind !== 'produto_inexistente') S.ui.semIA = true;
+    if (manual) toast(e && e.kind === 'leitura_limite' ? MSG.leitura_limite : e && e.status === 404 && e.kind !== 'produto_inexistente' ? 'A função da IA ainda não está instalada no servidor.' : 'A IA não respondeu agora. Tente de novo mais tarde.', { err: true });
   });
 }
 function iaRevisar(id, aprovar) {
@@ -1469,6 +1557,7 @@ function tbSave(el) {
   var v = String(el.value == null ? '' : el.value).trim(), call, bad = null;
   var cur = c === 'pontuacoes' ? tbPont(p) : (p[c] == null ? '' : String(p[c]));
   if (v === cur) { el.removeAttribute('data-st'); return; }
+  if (!guardOnline()) { el.setAttribute('data-st', 'erro'); return; }   // antes de montar a chamada, que já sai na hora
   if (c === 'pontuacoes') {
     var arr = v ? v.split(/[;\n]/).map(function (t) { var m = /^\s*(\d{1,3}(?:[.,]\d)?)\s+(.+?)\s*$/.exec(t); return m ? { nota: parseFloat(m[1].replace(',', '.')), fonte: m[2] } : null; }) : [];
     if (arr.some(function (x) { return !x || x.nota > 100; })) bad = MSG.pontuacao_invalida;
@@ -1481,7 +1570,7 @@ function tbSave(el) {
     var patch = {}; patch[c] = v; if (c === 'safra') patch.sem_safra = !v;
     if (!bad) call = API.rpc('editar_produto', { p_produto: id, p_campos: patch });
   }
-  if (bad || !guardOnline()) { el.setAttribute('data-st', 'erro'); if (bad) toast(bad, { err: true }); return; }
+  if (bad) { el.setAttribute('data-st', 'erro'); toast(bad, { err: true }); return; }
   el.setAttribute('data-st', 'salvando');
   call.then(function (np) {
     var mg = {}; for (var k in p) mg[k] = p[k]; PCOLS.split(',').forEach(function (x) { if (x in np) mg[x] = np[x]; });
@@ -1530,6 +1619,7 @@ function viewConfig() {
       '</div></section>' +
     '<section class="panel"><h2>Adega e dados</h2><div class="cfglist">' +
       (canManage() ? '<button class="dlink" type="button" data-a="pessoas"><span>Pessoas com acesso</span><small>' + plural(D.membros.length, 'pessoa', 'pessoas') + '</small></button>' : '') +
+      (S.me && S.me.is_admin ? '<button class="dlink" type="button" data-a="forma"><span>Forma de cadastrar</span><small>' + (formaCadastro() === 'perguntas' ? 'Uma pergunta por vez' : 'Cartão do vinho') + '</small></button>' : '') +
       '<button class="dlink" type="button" data-a="sync"><span>Atualizar dados</span>' + (S.ui.syncing ? '<span class="spin" aria-hidden="true"></span>' : I.refresh) + '</button>' +
       (S.me && S.me.is_admin ? '<button class="dlink" type="button" data-a="fotoslote"><span>Importar fotos do AppSheet</span>' + I.img + '</button>' : '') +
       '<button class="dlink" type="button" data-a="sugerir"><span>Enviar sugestão</span>' + I.edit + '</button>' +
@@ -1541,7 +1631,7 @@ function viewConfig() {
 function loadJson(key, url) {
   var busyKey = key + 'Busy';
   if ((S[key] && !S[key].erro) || S[busyKey]) return;
-  if (S[key] && S[key].erro && !navigator.onLine) return;
+  if (S[key] && S[key].erro) return;
   S[busyKey] = true;
   fetch(url, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('http'); return r.json(); })
     .then(function (j) { S[key] = j; }, function () { S[key] = { erro: true }; })
@@ -1550,10 +1640,10 @@ function loadJson(key, url) {
 function viewAjuda() {
   var head = topBar(btnBack('#/'), 'Ajuda e sobre', 'App Adega · versão ' + VERSION, '', true);
   var faq = S.ajuda, ver = S.versoes, ab = S.ui.faq || {};
-  if (!faq || faq.erro) loadJson('ajuda', './ajuda.json');
-  if (!ver || ver.erro) loadJson('versoes', './versoes.json');
+  if (!faq) loadJson('ajuda', './ajuda.json');
+  if (!ver) loadJson('versoes', './versoes.json');
   var faqHtml = !faq ? skeletonRows(3)
-    : faq.erro ? '<p class="hint" style="padding:var(--space-2) 0">Sem conexão para carregar as dúvidas frequentes agora.</p>'
+    : faq.erro ? '<p class="hint" style="padding:var(--space-2) 0">Sem conexão para carregar as dúvidas frequentes agora. <button class="link" type="button" data-a="retryjson" data-x="ajuda" style="padding:0">Tentar de novo</button></p>'
     : (faq.grupos || []).map(function (g, gi) {
       return '<section class="panel"><h2>' + esc(g.titulo) + '</h2><div class="faqs">' + (g.perguntas || []).map(function (q, qi) {
         var k = gi + '-' + qi, on = !!ab[k];
@@ -1563,7 +1653,7 @@ function viewAjuda() {
     }).join('');
   var sobreHtml = '';
   if (!ver) sobreHtml = skeletonRows(2);
-  else if (ver.erro) sobreHtml = '<section class="panel"><h2>Sobre o app<small>' + VERSION + '</small></h2><p class="hint">Não deu para carregar o histórico das versões agora. A versão instalada é a ' + VERSION + '.</p></section>';
+  else if (ver.erro) sobreHtml = '<section class="panel"><h2>Sobre o app<small>' + VERSION + '</small></h2><p class="hint">Não deu para carregar o histórico das versões agora. A versão instalada é a ' + VERSION + '. <button class="link" type="button" data-a="retryjson" data-x="versoes" style="padding:0">Tentar de novo</button></p></section>';
   else {
     var li = function (a) { return '<ul class="vlist">' + (a || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'; };
     var vs = ver.versoes || [], atual = vs.filter(function (x) { return x.versao === VERSION; })[0], outras = vs.filter(function (x) { return x !== atual; });
@@ -1642,12 +1732,163 @@ function dupProduto(d) {
   return r;
 }
 function disc(m, t) { return '<button class="disc" type="button" data-a="more" aria-expanded="' + !!m.more + '"><span>' + esc(t) + '</span>' + I.chev + '</button>'; }
+function resumoMais(d) {
+  var v = function (k) { return String(d[k] || '').trim(); }, pr = v('preco');
+  return [!d.bar && v('avaliacao'), pr && ((d.moeda === 'BRL' ? 'R$ ' : 'US$ ') + pr), [v('pt_nota'), v('pt_fonte')].filter(Boolean).join(' '), v('notas')].filter(Boolean).join(' · ');
+}
 function sheetHd(t, serif) { return '<div class="hd"><h2' + (serif ? ' class="serif"' : '') + '>' + esc(t) + '</h2><button class="ib ghost" type="button" data-a="close" aria-label="Fechar">' + I.close + '</button></div>'; }
 function summary(p, meta) { return '<div class="summary">' + thumb(p) + '<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-1)"><span class="nm">' + esc(p.nome) + '</span><span class="meta">' + esc(meta) + '</span></span></div>'; }
 function busyBtn(action, label, busyLabel, cls) { var b = S.busy === action; return '<button class="btn primary block ' + (cls || '') + '" type="button" data-a="' + action + '"' + (b ? ' disabled' : '') + '>' + (b ? '<span class="spin" aria-hidden="true"></span>' + esc(busyLabel) : esc(label)) + '</button>'; }
 function field(label, name, val, attrs) { return '<label class="fld">' + esc(label) + '<input data-f="' + name + '" value="' + esc(val == null ? '' : val) + '" ' + (attrs || '') + '></label>'; }
 function errLine(m) { return m.err ? '<p class="err" role="alert">' + esc(m.err) + '</p>' : ''; }
 function pickRow(action, opts, cur) { return '<div class="pick">' + opts.map(function (o) { return '<button type="button" data-a="' + action + '" data-x="' + esc(o[0]) + '" aria-pressed="' + (cur === o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>'; }
+
+/* ---------- nova entrada: "cartao" (o rótulo vira a ficha) ou "perguntas" (uma por vez); quem escolhe é o administrador, por adega ----------
+   m.fase: '' (foto ou nome) → 'ok' (cartão ou perguntas). m.ed: o que está sendo corrigido. m.feito: já gravado. */
+var NE_ROT = { nome: 'Nome', produtor: 'Produtor', regiao: 'Região', pais: 'País', safra: 'Safra', estilo: 'Tipo', categoria: 'Categoria', qtd: 'Garrafas', onde: 'Lugar', mais: '', foto: 'Foto' };
+var NE_ATTR = { nome: 'maxlength="140" autocapitalize="words"', produtor: 'maxlength="100"', regiao: 'maxlength="80"', pais: 'maxlength="50"', safra: 'inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Ano, ou vazio se não tiver"', categoria: 'maxlength="50" placeholder="Whisky, gin, licor…"' };
+var NE_GARRAFA = '<svg viewBox="0 0 270 250" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M104 0h62v28c0 22 24 30 24 58v164H80V86c0-28 24-36 24-58z" fill="var(--surface2)"/><path d="M104 0h20v30c0 24-24 30-24 58v162H80V86c0-28 24-36 24-58z" fill="var(--fg)" opacity=".05"/><rect x="80" y="104" width="110" height="98" fill="var(--fg)" opacity=".12"/><path d="M104 136h62M112 151h46M124 174h22" stroke="var(--faint)" stroke-width="4"/><path d="M44 110V90a10 10 0 0 1 10-10h20M196 80h20a10 10 0 0 1 10 10v20M226 196v20a10 10 0 0 1-10 10h-20M74 226H54a10 10 0 0 1-10-10v-20" stroke="var(--gold-ui)" stroke-width="4"/></svg>';
+function formaCadastro() { return (S.formas || {})[S.adegaId] === 'perguntas' ? 'perguntas' : 'cartao'; }
+function neTxt(d, k) { return String(d[k] || '').trim(); }
+function nePassos(m) { return (m.draft.bar ? ['categoria'] : ['estilo', 'safra']).concat(['qtd', 'onde']); }
+function nePasso(m) { return m.volta || nePassos(m).filter(function (k) { return !m.resp[k]; })[0] || 'fim'; }
+// sai da foto ou do nome para o resto; o que já se sabe não vira pergunta
+function neSegue(m) {
+  var d = m.draft; m.fase = 'ok'; m.err = null; m.ed = null; m.sugF = null; m.resp = m.resp || {};
+  ['estilo', 'safra', 'categoria'].forEach(function (k) { if (neTxt(d, k)) m.resp[k] = 1; });
+  if (d.area) m.resp.onde = 1;
+}
+function neResponde(m, k) { m.resp[k] = 1; m.volta = null; m.err = null; }
+function neDestino(d) {
+  var ns = neTxt(d, 'nichos'), arr = ns ? parseNichos(ns) : null;
+  return arr && arr.length ? labelNichos(arr) : d.area ? (D.locais.get(d.area) || {}).nome || '' : '';
+}
+function neChips(acao, opts, cur) { return '<div class="nch">' + opts.map(function (o) { return '<button type="button" data-a="' + acao + '" data-x="' + esc(o[0]) + '" aria-pressed="' + (Array.isArray(cur) ? cur.indexOf(o[0]) >= 0 : cur === o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>'; }
+function neStepper(d) { return '<div class="stepper"><button type="button" data-a="qty" data-x="-1" aria-label="Menos uma">−</button><b aria-live="polite">' + (d.qtd || 1) + '</b><button type="button" data-a="qty" data-x="1" aria-label="Mais uma">+</button></div>'; }
+function neCampo(m, k) {
+  var d = m.draft;
+  if (k === 'estilo') return neChips('pickstyle', STYLE_ORDER.map(function (s) { return [s, STYLE_ONE[s]]; }), d.estilo);
+  if (k === 'qtd') return neStepper(d);
+  var inp = '<input data-f="' + k + '" value="' + esc(d[k] || '') + '" aria-label="' + NE_ROT[k] + '" autocomplete="off" ' + (NE_ATTR[k] || '') + '>';
+  if (k === 'categoria') {
+    var cc = {}; X.bar.forEach(function (id) { var c = prod(id).categoria; if (c) cc[c] = (cc[c] || 0) + 1; });
+    var cats = Object.keys(cc).sort(function (a, b) { return cc[b] - cc[a]; }).slice(0, 8);
+    return (cats.length ? neChips('pickcat', cats.map(function (c) { return [c, c]; }), d.categoria) : '') + inp;
+  }
+  return inp + (/^(nome|produtor|pais|regiao)$/.test(k) ? sugBox(m, 'sg-ed', [k]) : '');
+}
+function neOnde(m) {
+  var d = m.draft, livres = freeNichos(Math.max(2, Math.min(6, d.qtd || 1))), ar = areasPorUso(), sel = (parseNichos(d.nichos) || []).map(String);
+  var arV = m.lugar && !neTxt(d, 'nichos') ? ar : ar.slice(0, 2);   // com o nicho escrito, a lista de áreas se recolhe
+  if (d.area && !arV.some(function (L) { return L.id === d.area; })) arV = arV.concat(ar.filter(function (L) { return L.id === d.area; }));
+  var campo = m.lugar || !(livres.length || ar.length);
+  return '<div class="nonde">' + (campo ? '<label class="nfld">Número do nicho<input data-f="nichos" value="' + esc(d.nichos || '') + '" maxlength="40" autocomplete="off" placeholder="Ex.: 181 ou 432–434"></label>' + (ar.length ? '<span class="nfld">ou uma área</span>' : '') : '') + (livres.length ? neChips('nelivre', livres.map(function (n) { return [String(n), 'Nicho ' + pad(n)]; }), sel) : '') +
+    '<div class="nch">' + arV.map(function (L) { return '<button type="button" data-a="pickarea" data-x="' + esc(L.id) + '" aria-pressed="' + (d.area === L.id) + '">' + esc(L.nome) + '</button>'; }).join('') +
+    (campo ? '' : '<button type="button" class="outro" data-a="nelugar">' + (ar.length > arV.length ? (livres.length ? 'Outro lugar' : 'Nicho ou outro lugar') : 'Digitar o nicho') + '</button>') + '</div></div>';
+}
+function neMais(m) {
+  var d = m.draft;
+  return '<div class="ned" data-k="ed-mais">' + (d.bar ? '' : '<div class="nfld"><span>Avaliação</span>' + neChips('pickrate', escala().map(function (e) { return [e, e]; }), d.avaliacao) + '</div>') +
+    '<div class="nduo"><label class="nfld">Preço por garrafa<input data-f="preco" value="' + esc(d.preco || '') + '" inputmode="decimal" maxlength="10" autocomplete="off"></label><div class="nfld"><span>Moeda</span>' + neChips('pickmoeda', [['USD', 'US$'], ['BRL', 'R$']], d.moeda || 'USD') + '</div></div>' +
+    '<label class="nfld">Observações<textarea data-f="notas" rows="2" maxlength="600" placeholder="Quem deu, ocasião…">' + esc(d.notas || '') + '</textarea></label>' +
+    '<div class="nduo"><label class="nfld">Pontuação<input data-f="pt_nota" value="' + esc(d.pt_nota || '') + '" inputmode="decimal" maxlength="5" autocomplete="off" placeholder="Ex.: 96"></label><label class="nfld">De quem<input data-f="pt_fonte" value="' + esc(d.pt_fonte || '') + '" maxlength="30" autocomplete="off" placeholder="Ex.: RP" autocapitalize="characters"></label></div>' +
+    '<button class="nlk" type="button" data-a="ned" data-x="mais">Pronto</button></div>';
+}
+function neEd(m) {
+  var k = m.ed; if (!k) return '';
+  if (k === 'mais') return neMais(m);
+  if (k === 'foto') return '<div class="ned" data-k="ed-foto"><label class="nlk" for="f-egal">Trocar a foto</label><button class="nlk" type="button" data-a="efotodel">Remover a foto</button></div>';
+  return '<div class="ned" data-k="ed-' + k + '"><span class="nrot">' + NE_ROT[k] + '</span>' + neCampo(m, k) + '<button class="nlk" type="button" data-a="ned" data-x="' + k + '">Pronto</button></div>';
+}
+function neLeitura(m) {
+  var t = m.leitura === 'lendo' ? '<span class="spin" aria-hidden="true"></span>Lendo o rótulo…' : m.leitura === 'ok' ? I.check + 'Rótulo lido. Confira antes de guardar.' : m.leitura === 'nada' ? 'Não deu para ler o rótulo. Escreva o nome; a foto continua valendo.' : m.leitura === 'erro' ? esc(m.leituraMsg || MSG.leitura_falhou) : '';
+  return '<p class="note eleit' + (m.leitura === 'erro' ? ' bad' : '') + '" id="e-leitura"' + (t ? '' : ' hidden') + ' aria-live="polite">' + t + '</p>';
+}
+function neDup(d) {
+  var dup = dupProduto(d);
+  return '<div id="sg-dup"' + (dup ? '' : ' hidden') + '>' + (dup ? '<a class="notice" style="margin:0" href="#/v/' + dup.id + '">' + I.glass + '<span>' + esc(dup.nome) + (dup.safra ? ' ' + dup.safra : '') + ' já está cadastrado' + (stock(dup.id).length ? ', com ' + plural(stock(dup.id).length, 'garrafa', 'garrafas') : '') + '. Abra a ficha para adicionar garrafas.</span><b>Abrir</b></a>' : '') + '</div>';
+}
+function neInicio(m) {
+  var d = m.draft, bar = !!d.bar, nome = neTxt(d, 'nome');
+  return '<div class="nini" data-k="ini">' + (formaCadastro() === 'perguntas' ? '<h2 class="nq">' + (bar ? 'O que você vai guardar?' : 'Qual é o vinho?') + '</h2>' : '') +
+    '<label class="visor' + (m.leitura === 'lendo' ? ' lendo' : '') + '" for="f-ecam">' + (m.fotoUrl ? '<img src="' + esc(m.fotoUrl) + '" alt="Foto escolhida">' : NE_GARRAFA) + '<b>' + (m.fotoUrl ? 'Tirar outra foto' : 'Fotografar o rótulo') + '</b></label>' +
+    '<label class="nlk" for="f-egal">Escolher da galeria</label>' + neLeitura(m) +
+    '<input class="nnome" data-f="nome" value="' + esc(d.nome || '') + '" ' + NE_ATTR.nome + ' placeholder="ou escreva o nome" aria-label="' + (bar ? 'Nome do item' : 'Nome do vinho') + '" autocomplete="off">' + sugBox(m, 'sg-nome', ['nome']) +
+    '<button class="btn primary block" type="button" data-a="nenome"' + (nome ? '' : ' hidden') + '>Continuar</button></div>' + errLine(m) +
+    '<button class="nlk nfim" type="button" data-a="etype" data-x="' + (bar ? '0' : '1') + '">' + (bar ? 'Cadastrar um vinho' : 'Cadastrar item do bar') + '</button>';
+}
+function neBotao(m) { var o = neDestino(m.draft); return busyBtn('doentrada', o ? 'Guardar · ' + o : 'Guardar sem lugar', 'Guardando…'); }
+function neCartao(m) {
+  var d = m.draft, pal = function (k, falta) { var v = k === 'qtd' ? plural(d.qtd || 1, 'garrafa', 'garrafas') : k === 'estilo' ? STYLE_ONE[d.estilo] : neTxt(d, k);
+    return '<button class="pal' + (v ? '' : ' vz') + '" type="button" data-a="ned" data-x="' + k + '" aria-expanded="' + (m.ed === k) + '">' + esc(v || '+ ' + falta) + '</button>'; };
+  var r = resumoMais(d);
+  return '<div class="ncart" data-k="cartao">' + (m.fotoUrl ? '<button class="nfoto" type="button" data-a="ned" data-x="foto" aria-label="Trocar ou remover a foto"><img src="' + esc(m.fotoUrl) + '" alt=""></button>' : '<label class="nlk" for="f-egal">+ foto do rótulo</label>') +
+    '<h2>' + pal('nome', 'nome') + '</h2><p>' + pal('produtor', 'produtor') + ' · ' + (d.bar ? '' : pal('regiao', 'região') + ', ') + pal('pais', 'país') + '</p><p class="b">' + (d.bar ? pal('categoria', 'categoria') : pal('safra', 'safra') + ' · ' + pal('estilo', 'tipo')) + ' · ' + pal('qtd') + '</p></div>' +
+    (m.leitura && m.leitura !== 'ok' ? neLeitura(m) : '<p class="note ntoque">' + (m.leitura === 'ok' ? 'Rótulo lido. ' : '') + 'Toque numa palavra para corrigir.</p>') + neDup(d) +
+    (m.ed && m.ed !== 'mais' ? neEd(m) : '<div class="ncen" data-k="onde"><h3 class="nq2">Onde vai ficar?</h3>' + neOnde(m) + '</div>' + (m.ed === 'mais' ? neEd(m) : '')) + errLine(m) +
+    '<div class="nfim">' + neBotao(m) + (m.ed === 'mais' ? '' : '<button class="nlk" type="button" data-a="ned" data-x="mais">' + (r ? esc(r) : (d.bar ? '' : 'Avaliação, ') + (d.bar ? 'Preço' : 'preço') + ' e observações') + '</button>') + '</div>';
+}
+function nePerguntas(m) {
+  var d = m.draft, ps = nePasso(m), lista = nePassos(m), i = ps === 'fim' ? lista.length : lista.indexOf(ps);
+  var val = function (k) { return k === 'qtd' ? String(d.qtd || 1) : k === 'onde' ? neDestino(d) || 'Definir depois' : k === 'estilo' ? STYLE_ONE[d.estilo] || '—' : k === 'safra' ? neTxt(d, k) || 'Sem safra' : neTxt(d, k); };
+  var linha = function (k, acao) { var v = val(k); return '<button class="dito" type="button" data-a="' + acao + '" data-x="' + k + '"><span>' + (k === 'nome' ? (d.bar ? 'Item' : 'Vinho') : NE_ROT[k]) + '</span><b' + (v ? '' : ' class="vz"') + '>' + esc(v || 'acrescentar') + '</b></button>' + (acao === 'ned' && m.ed === k ? neEd(m) : ''); };
+  var ori = ['produtor', 'regiao', 'pais'], vz = m.verVazios ? [] : ori.filter(function (k) { return !neTxt(d, k); });
+  var ditos = '<div class="nditos">' + linha('nome', 'ned') + lista.filter(function (k, j) { return ps === 'fim' || (m.resp[k] && k !== ps && j < i); }).map(function (k) { return linha(k, 'nevolta'); }).join('') +
+    (ps === 'fim' ? ori.filter(function (k) { return m.verVazios || neTxt(d, k); }).map(function (k) { return linha(k, 'ned'); }).join('') +
+      (vz.length ? '<button class="dito" type="button" data-a="nevazios" data-x="' + vz[0] + '"><span>' + vz.map(function (k, j) { return j ? NE_ROT[k].toLowerCase() : NE_ROT[k]; }).join(', ') + '</span><b class="vz">acrescentar</b></button>' : '') : '') + '</div>';
+  var q = { estilo: 'Que tipo de vinho?', categoria: 'O que é?', safra: 'De que safra?', qtd: 'Quantas garrafas?', onde: 'Onde vai ficar?', fim: 'Tudo certo?' }[ps], c = '', seguir = '<button class="btn block" type="button" data-a="neseguir">Continuar</button>';
+  if (ps === 'estilo') c = neCampo(m, 'estilo');
+  if (ps === 'categoria') c = neCampo(m, 'categoria') + seguir;
+  if (ps === 'safra') { var anos = []; for (var a = YEAR; a > YEAR - 11; a--) anos.push(a); c = '<div class="nanos">' + anos.map(function (y) { return '<button type="button" data-a="nesafra" data-x="' + y + '" aria-pressed="' + (neTxt(d, 'safra') === String(y)) + '">' + y + '</button>'; }).join('') + '<button type="button" data-a="nesafra" data-x="">Sem</button></div><label class="nfld">Outro ano<input data-f="safra" value="' + esc(d.safra || '') + '" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></label>' + (neTxt(d, 'safra') ? seguir : ''); }
+  if (ps === 'qtd') c = m.outraQtd ? neStepper(d) + seguir : '<div class="nanos">' + [1, 2, 3, 4, 6, 12].map(function (n) { return '<button type="button" data-a="neqtd" data-x="' + n + '">' + n + '</button>'; }).join('') + '<button type="button" class="larga" data-a="neoutraqtd">Outra</button></div>';
+  if (ps === 'onde') c = neOnde(m) + '<button class="' + (neDestino(d) ? 'btn block' : 'nlk') + '" type="button" data-a="neseguir">' + (neDestino(d) ? 'Continuar' : 'Definir depois') + '</button>';
+  if (ps === 'fim') c = '<p class="note">Toque numa resposta para mudar.</p>' + (m.ed === 'mais' ? neEd(m) : '');
+  var r = resumoMais(d);
+  return '<div class="nbarra" data-k="barra" role="progressbar" aria-label="Andamento" aria-valuemin="0" aria-valuemax="' + lista.length + '" aria-valuenow="' + i + '"><i style="width:' + Math.round((i + 1) / (lista.length + 1) * 100) + '%"></i></div>' + ditos + (m.leitura === 'ok' ? '' : neLeitura(m)) + neDup(d) +
+    '<div class="nperg" data-k="p-' + ps + '"><h2 class="nq">' + q + '</h2>' + c + '</div>' + errLine(m) +
+    (ps === 'fim' ? '<div class="nfim">' + neBotao(m) + (m.ed === 'mais' ? '' : '<button class="nlk" type="button" data-a="ned" data-x="mais">' + (r ? esc(r) : (d.bar ? 'Preço' : 'Avaliação, preço') + ' e observações') + '</button>') + '</div>' : '');
+}
+function neFeito(m) {
+  var d = m.draft, f = m.feito, o = neDestino(d);
+  return '<div class="nfeito" data-k="feito" role="status"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="32" cy="32" r="29"/><path d="M20 33l8 8 16-17"/></svg><h2>' + esc(neTxt(d, 'nome') + (neTxt(d, 'safra') ? ' ' + neTxt(d, 'safra') : '')) + '</h2><p>' + plural(d.qtd || 1, 'garrafa guardada', 'garrafas guardadas') + (o ? ' · ' + esc(o) : ', sem lugar definido') + '</p>' +
+    (f.fotoOk === false ? '<p class="err">A foto não subiu. Adicione pela ficha.</p>' : '') + (f.recarregou ? '' : '<p class="note">A adega atualiza quando a conexão voltar.</p>') + '</div>' + errLine(m) +
+    '<div class="nfim"><button class="btn primary block" type="button" data-a="neoutro">Cadastrar outro</button>' + (prod(f.pid) ? '<a class="btn block" href="#/v/' + f.pid + '">Ver a ficha</a>' : '') +
+    '<button class="nlk" type="button" data-a="desfazerentrada"' + (S.busy ? ' disabled' : '') + '>' + (S.busy === 'desfazerentrada' ? 'Desfazendo…' : 'Desfazer') + '</button></div>';
+}
+function entradaHtml(m) {
+  return sheetOpen('Nova entrada').replace('class="sheet"', 'class="sheet ne"') + '<div class="hd"><span class="ntit">' + (m.feito ? 'Guardado' : 'Nova entrada') + '</span><button class="ib ghost" type="button" data-a="close" aria-label="Fechar">' + I.close + '</button></div>' +
+    (m.feito ? neFeito(m) : '<input id="f-ecam" class="sr" type="file" accept="image/*" capture="environment" aria-label="Fotografar o rótulo"><input id="f-egal" class="sr" type="file" accept="image/*" aria-label="Escolher foto da galeria">' +
+      (m.fase !== 'ok' ? neInicio(m) : formaCadastro() === 'perguntas' ? nePerguntas(m) : neCartao(m))) + SHEET_END;
+}
+// Sem tela de conferência: o que falta ou está errado abre no lugar certo.
+function validaEntrada(m) {
+  var d = m.draft, falha = function (msg, ed) { m.err = msg; if (ed === 'onde') { m.lugar = true; m.ed = null; if (m.resp) m.volta = 'onde'; } else m.ed = ed; if (formaCadastro() === 'perguntas' && /^(estilo|safra)$/.test(ed)) { m.volta = ed; m.ed = null; } return false; };
+  m.err = null;
+  if (m.kind === 'entrada') {
+    if (!neTxt(d, 'nome')) return falha('Informe o nome do ' + (d.bar ? 'item' : 'vinho') + '.', 'nome');
+    if (!yearOk(d.safra)) return falha('Safra com quatro dígitos, ou em branco se não tiver.', 'safra');
+    if (!d.bar && !d.estilo) return falha('Escolha o tipo do vinho.', 'estilo');
+  }
+  if (d.preco && !/^\d+([.,]\d{1,2})?$/.test(String(d.preco).trim())) return falha('Preço em números, como 350 ou 89,90.', 'mais');
+  if (m.kind === 'entrada') {
+    var pn = neTxt(d, 'pt_nota'), pf = neTxt(d, 'pt_fonte');
+    if (pn && (!/^\d{1,3}([.,]\d)?$/.test(pn) || parseFloat(pn.replace(',', '.')) > 100)) return falha('Pontuação em números, de 0 a 100, como 96 ou 17,5.', 'mais');
+    if (pn && !pf) return falha('Informe de quem é a pontuação, como RP ou WS.', 'mais');
+    if (pf && !pn) return falha('Informe a pontuação, ou apague o campo "De quem".', 'mais');
+  }
+  var ns = neTxt(d, 'nichos'), q = d.qtd || 1;
+  if (ns) {
+    var arr = parseNichos(ns);
+    if (!arr || !arr.length) return falha('Nichos no formato 181 ou 432–434.', 'onde');
+    m.dest = { nichos: arr }; m.destLabel = labelNichos(arr);
+    if (arr.length !== q) {
+      if (m.kind === 'entrada') return falha((arr.length === 1 ? 'É 1 nicho' : 'São ' + arr.length + ' nichos') + ' para ' + plural(q, 'garrafa', 'garrafas') + '. Acerte a quantidade ou os nichos.', 'onde');
+      if (arr.length > 1) m.destLabel += ' (' + arr.length + ' nichos para ' + plural(q, 'garrafa', 'garrafas') + ')';
+    }
+  } else if (d.area) { m.dest = { local: d.area }; m.destLabel = (D.locais.get(d.area) || {}).nome; }
+  else { m.dest = {}; m.destLabel = 'Sem local (definir depois)'; }
+  return true;
+}
 
 function modalHtml(m) {
   var p = m.pid ? prod(m.pid) : null, d = m.draft;
@@ -1726,51 +1967,31 @@ function modalHtml(m) {
         : '') +
       errLine(m) + '<button class="btn primary block" type="button" data-a="revisar">Revisar</button>' + SHEET_END;
   }
-  if (m.kind === 'entrada' || m.kind === 'adicionar') {
-    var add = m.kind === 'adicionar', bar = add ? (p.secao === 'bar') : !!d.bar;
+  if (m.kind === 'entrada') return entradaHtml(m);
+  if (m.kind === 'adicionar') {
     if (m.step === 'conf') {
-      return sheetOpen('Confirmar entrada') + '<h2>Confirmar entrada?</h2>' + (add ? summary(p, safra(p)) : '') +
-        '<dl class="conf">' + (add ? '' : '<dt>' + (bar ? 'Item' : 'Vinho') + '</dt><dd>' + esc(d.nome) + '</dd><dt>Produtor</dt><dd>' + (esc(d.produtor) || '—') + '</dd><dt>Safra</dt><dd>' + (esc(d.safra) || 'NV') + '</dd>' +
-          (bar ? '<dt>Categoria</dt><dd>' + (esc(d.categoria) || '—') + '</dd>' : '<dt>Tipo</dt><dd>' + esc(STYLE_ONE[d.estilo] || '—') + '</dd><dt>Avaliação</dt><dd>' + (esc(d.avaliacao) || '—') + '</dd>') +
-          ((d.pais || d.regiao) ? '<dt>Origem</dt><dd>' + esc([d.regiao, d.pais].filter(Boolean).join(', ')) + '</dd>' : '')) +
-        '<dt>Garrafas</dt><dd>' + (d.qtd || 1) + '</dd><dt>Onde</dt><dd><b>' + esc(m.destLabel) + '</b></dd>' + (d.preco ? '<dt>Preço pago</dt><dd>' + esc(money(String(d.preco).trim().replace(',', '.'), d.moeda || 'USD')) + ' por garrafa</dd>' : '') +
-        (!add && d.pt_nota ? '<dt>Pontuação</dt><dd>' + esc(String(d.pt_nota).trim() + ' · ' + String(d.pt_fonte || '').trim()) + '</dd>' : '') +
-        (!add && String(d.notas || '').trim() ? '<dt>Observações</dt><dd>' + esc(String(d.notas).trim()) + '</dd>' : '') +
-        (!add && m.foto ? '<dt>Foto</dt><dd>1 foto, enviada ao guardar</dd>' : '') +
+      return sheetOpen('Confirmar entrada') + '<h2>Confirmar entrada?</h2>' + summary(p, safra(p)) +
+        '<dl class="conf"><dt>Garrafas</dt><dd>' + (d.qtd || 1) + '</dd><dt>Onde</dt><dd><b>' + esc(m.destLabel) + '</b></dd>' + (d.preco ? '<dt>Preço pago</dt><dd>' + esc(money(String(d.preco).trim().replace(',', '.'), d.moeda || 'USD')) + ' por garrafa</dd>' : '') +
         '<dt>Registrado por</dt><dd>' + esc(meuNome()) + '</dd></dl>' +
         errLine(m) + '<div class="stack-btn">' + busyBtn('doentrada', 'Guardar ' + plural(d.qtd || 1, 'garrafa', 'garrafas'), 'Guardando…') + '<button class="btn block" type="button" data-a="step" data-x="form">Voltar e corrigir</button></div>' + SHEET_END;
     }
     var ar2 = areasPorUso(), livres = freeNichos(4);
     var arV = m.maisAreas ? ar2 : ar2.slice(0, 4); if (d.area && !arV.some(function (L) { return L.id === d.area; })) arV = arV.concat(ar2.filter(function (L) { return L.id === d.area; }));
-    var cats = []; if (bar && !add) { var cc = {}; X.bar.forEach(function (id) { var c = prod(id).categoria; if (c) cc[c] = (cc[c] || 0) + 1; }); cats = Object.keys(cc).sort(function (a, b) { return cc[b] - cc[a]; }).slice(0, 8); }
-    var dup = add ? null : dupProduto(d);
-    var precoHtml = '<div class="grid2">' + field('Preço pago (por garrafa)', 'preco', d.preco, 'inputmode="decimal" maxlength="10" placeholder="Opcional"') +
-      '<div class="fld"><span>Moeda</span>' + pickRow('pickmoeda', [['USD', 'US$'], ['BRL', 'R$']], d.moeda || 'USD') + '</div></div>';
-    var fotoHtml2 = '<div class="efoto">' + (m.fotoUrl ? '<img src="' + esc(m.fotoUrl) + '" alt="Foto escolhida">' : '') +
-      '<label class="btn small" for="f-ecam">' + I.camera + (m.fotoUrl ? 'Outra foto' : 'Tirar foto') + '</label><input id="f-ecam" class="sr" type="file" accept="image/*" capture="environment">' +
-      '<label class="btn small" for="f-egal">' + I.img + 'Galeria</label><input id="f-egal" class="sr" type="file" accept="image/*">' +
-      (m.fotoUrl ? '<button class="ib ghost" type="button" data-a="efotodel" aria-label="Remover a foto">' + I.close + '</button>' : '') + '</div>';
-    return sheetOpen(add ? 'Adicionar garrafas' : 'Nova entrada') + sheetHd(add ? 'Adicionar garrafas' : 'Nova entrada', !add) +
-      (add ? summary(p, safra(p)) : '<div class="seg" role="group" aria-label="Seção"><button type="button" data-a="etype" data-x="0" aria-pressed="' + !bar + '">Vinho</button><button type="button" data-a="etype" data-x="1" aria-pressed="' + bar + '">Bar e outros</button></div>' +
-        fotoHtml2 +
-        '<p class="note eleit' + (m.leitura === 'erro' ? ' bad' : '') + '" id="e-leitura"' + (m.leitura ? '' : ' hidden') + ' aria-live="polite">' +
-          (m.leitura === 'lendo' ? '<span class="spin" aria-hidden="true"></span>Lendo o rótulo…' : m.leitura === 'ok' ? I.check + 'Rótulo lido. Confira os campos antes de guardar.' : m.leitura === 'nada' ? 'Não deu para ler o rótulo nessa foto. Preencha à mão; a foto continua valendo.' : m.leitura === 'erro' ? esc(m.leituraMsg || MSG.leitura_falhou) : '') + '</p>' +
-        field(bar ? 'Item' : 'Vinho', 'nome', d.nome, 'maxlength="140" placeholder="Nome como está no rótulo" autocapitalize="words" autocomplete="off"') + sugBox(m, 'sg-nome', ['nome']) +
-        '<div class="grid-ns">' + field('Produtor', 'produtor', d.produtor, 'maxlength="100" placeholder="Produtor" autocomplete="off"') + field('Safra', 'safra', d.safra, 'inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="NV"') + '</div>' + sugBox(m, 'sg-produtor', ['produtor']) +
-        '<div id="sg-dup"' + (dup ? '' : ' hidden') + '>' + (dup ? '<a class="notice" style="margin:0" href="#/v/' + dup.id + '">' + I.glass + '<span>' + esc(dup.nome) + (dup.safra ? ' ' + dup.safra : '') + ' já está cadastrado' + (stock(dup.id).length ? ', com ' + plural(stock(dup.id).length, 'garrafa', 'garrafas') : '') + '. Abra a ficha para adicionar garrafas.</span><b>Abrir</b></a>' : '') + '</div>' +
-        '<div class="grid2">' + field('País', 'pais', d.pais, 'maxlength="50" placeholder="País" autocomplete="off"') + field('Região', 'regiao', d.regiao, 'maxlength="80" placeholder="Região" autocomplete="off"') + '</div>' + sugBox(m, 'sg-origem', ['pais', 'regiao']) +
-        (bar ? field('Categoria', 'categoria', d.categoria, 'maxlength="50" placeholder="Whisky, gin, licor…"') + (cats.length ? pickRow('pickcat', cats.map(function (c) { return [c, c]; }), d.categoria) : '')
-          : '<div class="grid2">' + selField('Tipo', 'estilo', STYLE_ORDER.map(function (s) { return [s, STYLE_ONE[s]]; }), d.estilo) + selField('Avaliação', 'avaliacao', [['', 'Sem avaliação']].concat(escala().map(function (e) { return [e, e]; })), d.avaliacao || '') + '</div>')) +
-      '<div class="grid-ns" style="grid-template-columns:132px minmax(0,1fr)"><div class="fld"><span>Garrafas</span><div class="stepper"><button type="button" data-a="qty" data-x="-1" aria-label="Menos uma">−</button><b aria-live="polite">' + (d.qtd || 1) + '</b><button type="button" data-a="qty" data-x="1" aria-label="Mais uma">+</button></div></div>' +
+    return sheetOpen('Adicionar garrafas') + sheetHd('Adicionar garrafas') + summary(p, safra(p)) +
+      '<div class="grid-ns" style="grid-template-columns:132px minmax(0,1fr)"><div class="fld"><span>Garrafas</span>' + neStepper(d) + '</div>' +
       field('Nichos', 'nichos', d.nichos, 'inputmode="text" maxlength="40" placeholder="Ex.: 181 ou 432–434"') + '</div>' +
       (livres.length ? '<div class="fld"><span>Nichos livres</span>' + pickRow('picklivre', livres.map(function (n) { return [String(n), pad(n)]; }), null) + '</div>' : '') +
       (ar2.length ? '<div class="fld"><span>Ou numa área</span><div class="pick">' + arV.map(function (L) { return '<button type="button" data-a="pickarea" data-x="' + esc(L.id) + '" aria-pressed="' + (d.area === L.id) + '">' + esc(L.nome) + '</button>'; }).join('') +
         (ar2.length > arV.length ? '<button type="button" class="more" data-a="maisareas">Mais ' + (ar2.length - arV.length) + ' locais</button>' : '') + '</div></div>' : '') +
-      (add ? precoHtml : disc(m, 'Preço, observações e pontuação') + (m.more ? precoHtml +
-        '<label class="fld">Observações<textarea data-f="notas" rows="3" maxlength="600" placeholder="Quem presenteou, ocasião, o que achar útil">' + esc(d.notas || '') + '</textarea></label>' +
-        '<div class="grid2">' + field('Pontuação', 'pt_nota', d.pt_nota, 'inputmode="decimal" maxlength="5" placeholder="Ex.: 96"') + field('De quem', 'pt_fonte', d.pt_fonte, 'maxlength="30" placeholder="Ex.: RP, WS, JS" autocapitalize="characters"') + '</div>'
-        : '')) +
+      '<div class="grid2">' + field('Preço pago (por garrafa)', 'preco', d.preco, 'inputmode="decimal" maxlength="10" placeholder="Opcional"') +
+      '<div class="fld"><span>Moeda</span>' + pickRow('pickmoeda', [['USD', 'US$'], ['BRL', 'R$']], d.moeda || 'USD') + '</div></div>' +
       errLine(m) + '<button class="btn primary block" type="button" data-a="revisar">Revisar</button>' + SHEET_END;
+  }
+  if (m.kind === 'forma') {
+    var ad = adegaAtual(), at = formaCadastro(), op = function (k, t, x) { return '<button class="nforma" type="button" data-a="doforma" data-x="' + k + '" aria-pressed="' + (at === k) + '"' + (S.busy ? ' disabled' : '') + '><b>' + t + '</b><span>' + x + '</span></button>'; };
+    return sheetOpen('Forma de cadastrar') + sheetHd('Forma de cadastrar') + '<p class="lead">' + esc(ad ? ad.nome : '') + '</p>' +
+      op('cartao', 'Cartão do vinho', 'A foto ou o nome vira a ficha. Toca-se numa palavra para corrigir.') + op('perguntas', 'Uma pergunta por vez', 'Uma pergunta grande por tela, pulando o que a foto já respondeu.') +
+      '<p class="note">Vale para todos que cadastram nesta adega.</p>' + errLine(m) + SHEET_END;
   }
   if (m.kind === 'fotos') {
     var r = m.run;
@@ -1783,7 +2004,7 @@ function modalHtml(m) {
     if (r.fase === 'enviando') {
       var pct = r.total ? Math.round(100 * (r.feitos + r.erros) / r.total) : 0;
       return head + '<p class="lead">Enviando ' + r.feitos + ' de ' + r.total + ' fotos. Deixe o app aberto.</p>' +
-        '<div class="win"><div class="track"><span class="fill" style="left:0;width:' + pct + '%;background:var(--gold)"></span></div></div>' +
+        '<div class="win"><div class="track"><span class="fill" style="left:0;width:' + pct + '%;background:var(--gold-ui)"></span></div></div>' +
         (r.erros ? '<p class="err">' + plural(r.erros, 'falha', 'falhas') + ' até agora. Dá para rodar de novo depois; o que já foi não se repete.</p>' : '') + SHEET_END;
     }
     if (r.fase === 'erro') return head + '<p class="err" role="alert">' + esc(r.msg || 'Não foi possível concluir.') + '</p><p class="note">O que já foi enviado fica salvo. Rode de novo para completar.</p><button class="btn block" type="button" data-a="close">Fechar</button>' + SHEET_END;
@@ -1919,7 +2140,7 @@ function routeHash(r) {
 function fotoHtml(m) {
   var p = prod(m.pid), u = fotoUrl(p), write = canWrite();
   var busy = S.busy === 'foto';
-  return '<div class="layer viewer"><div class="scrim"></div><div class="vin" role="dialog" aria-modal="true" aria-label="Foto da garrafa" tabindex="-1" data-panel>' +
+  return '<div class="layer viewer"><div class="scrim" data-a="close"></div><div class="vin" role="dialog" aria-modal="true" aria-label="Foto da garrafa" tabindex="-1" data-panel>' +
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:var(--space-3)"><span style="font-family:var(--serif);font-size:19px;min-width:0">' + esc(p.nome) + (p.safra ? ' ' + p.safra : '') + '</span><button class="ib" type="button" data-a="close" aria-label="Fechar foto" style="background:#171B1A;border-color:#262C2A;color:#EEEAE2">' + I.close + '</button></div>' +
     '<div class="pic">' + (u ? '<img src="' + esc(u) + '" alt="Foto da garrafa">' : '<div class="ph">' + I.img + '<span>' + (write ? 'Ainda sem foto. Tire uma foto da garrafa ou do rótulo.' : 'Ainda sem foto.') + '</span></div>') + '</div>' +
     (write ? '<label class="btn block" for="f-foto" style="background:#171B1A;border-color:#262C2A;color:#EEEAE2' + (busy ? ';opacity:.6;pointer-events:none' : '') + '">' + (busy ? '<span class="spin" aria-hidden="true"></span>Enviando foto…' : I.camera + (u ? 'Trocar foto' : 'Adicionar foto')) + '</label><input id="f-foto" class="sr" type="file" accept="image/*" data-p="' + p.id + '">' : '') +
@@ -2078,12 +2299,17 @@ function onScroll() {
 window.addEventListener('scroll', onScroll, { passive: true });
 
 /* ------------------------------------------------------------------ ações */
-function guardOnline() { if (S.ui.offline || !navigator.onLine) { toast('Sem internet. Tente de novo quando a conexão voltar.', { err: true }); return false; } return true; }
+function guardOnline() {
+  if (!S.ui.offline && navigator.onLine) return true;
+  toast('Sem internet. Tente de novo quando a conexão voltar.', { err: true });
+  if (navigator.onLine) sync(true);   // o aparelho tem rede e só uma chamada falhou: tenta voltar sozinho
+  return false;
+}
 function fail(e, m) {
   if (e && e.kind === 'sessao') { toLogin(MSG.sessao); return; }
   var msg = (e && e.message) || 'Algo deu errado.';
+  if (e && (e.kind === 'garrafa_indisponivel' || e.kind === 'garrafa_inexistente')) { closeModal(); toast(msg, { err: true }); sync(true); return; }
   if (m && S.modal === m) { m.err = msg; S.busy = null; renderLayer(); } else toast(msg, { err: true });
-  if (e && (e.kind === 'garrafa_indisponivel' || e.kind === 'garrafa_inexistente')) { closeModal(); sync(true); }
 }
 function run(name, fn) {
   if (S.busy) return;
@@ -2094,14 +2320,17 @@ function run(name, fn) {
 }
 function pickGarrafa(pid, locKey) { var gs = stock(pid).filter(function (g) { return (g.local_id || 'none') === locKey; }); return gs[0] || null; }
 function parseNichos(txt) {
-  var out = [], bad = false;
+  var out = [], seen = {}, bad = false;
   String(txt || '').split(/[,;/]+/).forEach(function (part) {
     var t = part.trim(); if (!t) return;
     var mm = t.match(/^(\d{1,4})\s*(?:[-–a]+\s*(\d{1,4}))?$/);
     if (!mm) { bad = true; return; }
     var a = +mm[1], b = +(mm[2] || mm[1]); if (b < a) { var x = a; a = b; b = x; }
-    if (b - a > 119) { bad = true; return; }
-    for (var k = a; k <= b; k++) out.push(k);
+    if (a < 1 || b < 1 || b - a > 119) { bad = true; return; }
+    for (var k = a; k <= b; k++) {
+      if (seen[k]) { bad = true; return; }
+      seen[k] = 1; out.push(k);
+    }
   });
   return bad ? null : out;
 }
@@ -2153,28 +2382,7 @@ function revisar() {
     if (!ch.length) { m.err = 'Nada foi alterado.'; return renderLayer(); }
     m.changes = ch; m.patch = patchObj; m.step = 'conf'; return renderLayer({ step: true });
   }
-  if (m.kind === 'entrada' || m.kind === 'adicionar') {
-    if (m.kind === 'entrada') {
-      if (!String(d.nome || '').trim()) { m.err = 'Informe o nome do ' + (d.bar ? 'item' : 'vinho') + '.'; return renderLayer(); }
-      if (!yearOk(d.safra)) { m.err = 'Safra com quatro dígitos, ou em branco para NV.'; return renderLayer(); }
-    }
-    if (d.preco && !/^\d+([.,]\d{1,2})?$/.test(String(d.preco).trim())) { m.err = 'Preço em números, como 350 ou 89,90.'; return renderLayer(); }
-    if (m.kind === 'entrada') {
-      var pn = String(d.pt_nota || '').trim(), pf = String(d.pt_fonte || '').trim();
-      if (pn && (!/^\d{1,3}([.,]\d)?$/.test(pn) || parseFloat(pn.replace(',', '.')) > 100)) { m.err = 'Pontuação em números, de 0 a 100, como 96 ou 17,5.'; return renderLayer(); }
-      if (pn && !pf) { m.err = 'Informe de quem é a pontuação, como RP ou WS.'; return renderLayer(); }
-      if (pf && !pn) { m.err = 'Informe a pontuação, ou apague o campo "De quem".'; return renderLayer(); }
-    }
-    var ns = String(d.nichos || '').trim();
-    if (ns) {
-      var arr = parseNichos(ns);
-      if (!arr || !arr.length) { m.err = 'Nichos no formato 181 ou 432–434.'; return renderLayer(); }
-      m.dest = { nichos: arr }; m.destLabel = labelNichos(arr);
-      if (arr.length > 1 && arr.length !== (d.qtd || 1)) m.destLabel += ' (' + arr.length + ' nichos para ' + plural(d.qtd || 1, 'garrafa', 'garrafas') + ')';
-    } else if (d.area) { m.dest = { local: d.area }; m.destLabel = (D.locais.get(d.area) || {}).nome; }
-    else { m.dest = {}; m.destLabel = 'Sem local (definir depois)'; }
-    m.step = 'conf'; return renderLayer({ step: true });
-  }
+  if (m.kind === 'adicionar') { if (validaEntrada(m)) m.step = 'conf'; return renderLayer({ step: true }); }
 }
 
 function doConsumir() {
@@ -2266,6 +2474,8 @@ function doEditar() {
 }
 function doEntrada() {
   var m = S.modal, d = m.draft;
+  if (S.busy || m.feito) return;
+  if (m.kind === 'entrada' && !validaEntrada(m)) return renderLayer({ step: true });
   var preco = d.preco ? parseFloat(String(d.preco).replace(',', '.')) : null;
   return run('doentrada', function () {
     var call;
@@ -2273,7 +2483,7 @@ function doEntrada() {
       call = API.rpc('adicionar_garrafas', { p_produto: m.pid, p_qtd: d.qtd || 1, p_locais: m.dest.local ? [m.dest.local] : null, p_preco: preco, p_moeda: d.moeda || 'USD', p_nichos: m.dest.nichos || null }).then(function () { return m.pid; });
     } else {
       var bar = !!d.bar;
-      var produto = { nome: String(d.nome).trim(), produtor: d.produtor || '', pais: d.pais || '', regiao: d.regiao || '', safra: String(d.safra || '').trim(),
+      var produto = { nome: String(d.nome).trim(), produtor: d.produtor || '', pais: d.pais || '', regiao: bar ? '' : (d.regiao || ''), safra: bar ? '' : String(d.safra || '').trim(),
         tipo: bar ? 'destilado' : 'vinho', secao: bar ? 'bar' : 'adega', estilo: bar ? '' : (d.estilo || ''), categoria: bar ? (d.categoria || '') : '', avaliacao: bar ? '' : (d.avaliacao || ''), notas: d.notas || '',
         pontuacoes: String(d.pt_nota || '').trim() ? [{ fonte: String(d.pt_fonte).trim(), nota: parseFloat(String(d.pt_nota).trim().replace(',', '.')) }] : [] };
       call = API.rpc('registrar_entrada', { p_adega: S.adegaId, p_produto: produto, p_qtd: d.qtd || 1, p_locais: m.dest.local ? [m.dest.local] : null, p_preco: preco, p_moeda: d.moeda || 'USD', p_nichos: m.dest.nichos || null });
@@ -2281,16 +2491,47 @@ function doEntrada() {
     return call.then(function (pid) {
       var qtd = d.qtd || 1, kind = m.kind;
       var foto = (kind === 'entrada' && m.foto) ? enviarFotoNova(m.foto, pid).then(function () { return true; }, function () { return false; }) : Promise.resolve(null);
-      return foto.then(function (fotoOk) { return loadAdega(S.adegaId).then(function () { return fotoOk; }); }).then(function (fotoOk) {
-        refreshResumo();
-        if (kind === 'adicionar') { closeModal(); render(); loadFicha(pid); }
-        else leaveModal(function () { go('#/v/' + pid); });
-        if (kind === 'entrada' && !d.bar) pedirIA(pid);
-        if (fotoOk === false) toast(plural(qtd, 'garrafa guardada', 'garrafas guardadas') + ', mas a foto não subiu. Adicione pela ficha.', { err: true });
-        else toast(plural(qtd, 'garrafa guardada', 'garrafas guardadas') + '.');
+      // Daqui em diante já está gravado: falha ao recarregar não pode deixar a folha aberta, senão guardar de novo duplica a entrada.
+      var recarrega = function () {
+        return loadAdega(S.adegaId).then(function () { return true; }, function (e) {
+          if (e && e.kind === 'sessao') throw e;
+          if (e && e.kind === 'rede') S.ui.offline = true;
+          return false;
+        });
+      };
+      var fotoOk;
+      return foto.then(function (r) { fotoOk = r; return recarrega(); }).then(function (recarregou) {
+        if (!recarregou) setTimeout(function () { if (S.phase === 'app') sync(true); }, 8000);   // servidor instável não dispara o evento online
+        else refreshResumo();
+        if (kind === 'entrada' && !d.bar && recarregou) pedirIA(pid);
+        if (kind === 'entrada' && S.modal === m) { m.feito = { pid: pid, fotoOk: fotoOk, recarregou: recarregou }; m.ed = null; S.busy = null; render(); renderLayer({ step: true }); return topoFolha(); }
+        if (kind === 'adicionar' && S.modal === m) closeModal();
+        render(); if (kind === 'adicionar' && recarregou) loadFicha(pid);
+        toast(plural(qtd, 'garrafa guardada', 'garrafas guardadas') + (fotoOk === false ? ', mas a foto não subiu. Adicione pela ficha.' : '.') + (recarregou ? '' : ' A adega atualiza quando a conexão voltar.'), { err: fotoOk === false });
       });
     });
   });
+}
+function topoFolha() { var sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; }
+// Cadastro em sequência: folha limpa, só com a seção, a área e a moeda de antes. O nicho não se repete, porque acabou de ser ocupado.
+function proximaEntrada(m) {
+  var d = m.draft; if (m.fotoUrl) URL.revokeObjectURL(m.fotoUrl);
+  openModal({ kind: 'entrada', draft: { bar: !!d.bar, qtd: 1, estilo: '', moeda: d.moeda || 'USD', area: neTxt(d, 'nichos') ? null : d.area || null } }); topoFolha();
+}
+// Volta para o cartão com tudo preenchido, para corrigir e guardar de novo.
+function desfazerEntrada() {
+  var m = S.modal; if (!m || !m.feito) return;
+  return run('desfazerentrada', function () {
+    return API.rpc('desfazer_entrada', { p_produto: m.feito.pid }).then(function () {
+      if (S.modal === m) m.feito = null;
+      return loadAdega(S.adegaId).catch(function (e) { if (e && e.kind === 'sessao') throw e; setTimeout(function () { if (S.phase === 'app') sync(true); }, 8000); });
+    }).then(function () { S.busy = null; refreshResumo(); render(); if (S.modal === m) renderLayer({ step: true }); toast('Entrada desfeita. Nada ficou guardado.'); });
+  });
+}
+function doForma(x) {
+  if (x === formaCadastro()) return closeModal();
+  var id = S.adegaId;
+  return run('doforma', function () { return API.rpc('definir_forma_cadastro', { p_adega: id, p_forma: x }).then(function () { S.formas = S.formas || {}; S.formas[id] = x; snapshot(); closeModal(); render(); toast('Forma de cadastrar alterada.'); }); });
 }
 function guardaNoticia(n) { D.noticias = ordenaNoticias(D.noticias.filter(function (x) { return x.id !== n.id; }).concat([n])); X.nd = null; }
 function pubNoticia(id) {
@@ -2340,23 +2581,27 @@ function importarSugestoes(file) {
 function doNoticia(status) {
   var m = S.modal, d = m.draft, url = String(d.url || '').trim();
   if (!String(d.titulo || '').trim() || !String(d.fonte || '').trim() || !urlOk(url)) { m.err = MSG.noticia_invalida; return renderLayer(); }
-  return run('donoticia', function () {
+  var pr = run('donoticia', function () {
     return API.rpc('salvar_noticia', { p: { id: d.id || '', titulo: d.titulo, resumo: d.resumo || '', fonte: d.fonte, url: url, publicada_em: d.publicada_em || '', termos: parseTermos(d.termos), status: status, motivo: d.motivo || '' } }).then(function (n) {
       guardaNoticia(n);
       closeModal(); render(); snapshot();
       toast(status === 'publicada' ? 'Notícia publicada.' : 'Rascunho salvo.');
     });
   });
+  if (pr) pr.then(render);   // o render de dentro ainda vê S.busy e deixaria os outros botões desativados
+  return pr;
 }
 function doApagarNoticia() {
   var m = S.modal, id = m.draft.id;
-  return run('doapagarnoticia', function () {
+  var pr = run('doapagarnoticia', function () {
     return API.rpc('apagar_noticia', { p_id: id }).then(function () {
       D.noticias = D.noticias.filter(function (x) { return x.id !== id; }); X.nd = null;
       closeModal(); render(); snapshot();
       toast('Notícia excluída.');
     });
   });
+  if (pr) pr.then(render);   // o render de dentro ainda vê S.busy e deixaria os outros botões desativados
+  return pr;
 }
 function doSugerir() {
   var m = S.modal, t = String(m.draft.texto || '').trim();
@@ -2397,27 +2642,30 @@ function lerRotulo(file) {
   var m = S.modal;
   if (!m || m.kind !== 'entrada' || S.ui.semLeitor || !navigator.onLine) return;
   m.leitura = 'lendo'; m.leituraMsg = null; renderLayer();
-  var meu = function () { return S.modal === m && m.foto === file && m.step !== 'conf'; };
+  var meu = function () { return S.modal === m && m.foto === file && !m.feito && !S.busy; };
   resizeImage(file, 1024, 0.8).then(blobBase64).then(function (b64) { return API.fn('ler-rotulo', { imagem: b64, tipo: 'image/jpeg' }); }).then(function (r) {
     if (S.modal !== m || m.foto !== file) return;
-    if (!r || !r.ok || !r.dados) { m.leitura = 'nada'; renderLayer(); return; }
     if (!meu()) { m.leitura = null; return; }
+    if (!r || !r.ok || !r.dados) { m.leitura = 'nada'; renderLayer(); return; }
     var x = r.dados, d = m.draft, vazio = !String(d.nome || '').trim() && !String(d.produtor || '').trim();
+    var tinhaNome = !!neTxt(d, 'nome');
     if (vazio && (x.secao === 'bar') !== !!d.bar) d.bar = x.secao === 'bar';
     var fill = {};
-    ['nome', 'produtor', 'safra', 'pais', 'regiao'].forEach(function (k) { if (x[k] && !String(d[k] || '').trim()) fill[k] = (k === 'nome' || k === 'safra') ? x[k] : grafiaDaAdega(k, x[k]); });
+    (d.bar ? ['nome', 'produtor', 'pais'] : ['nome', 'produtor', 'safra', 'pais', 'regiao']).forEach(function (k) { if (x[k] && !String(d[k] || '').trim()) fill[k] = (k === 'nome' || k === 'safra') ? x[k] : grafiaDaAdega(k, x[k]); });
     if (d.bar) { if (x.categoria && !String(d.categoria || '').trim()) fill.categoria = grafiaDaAdega('categoria', x.categoria); }
-    else if (x.estilo && STYLE_ONE[x.estilo]) fill.estilo = x.estilo;
+    else if (x.estilo && STYLE_ONE[x.estilo] && !d.estilo) fill.estilo = x.estilo;
     Object.keys(fill).forEach(function (k) { d[k] = fill[k]; });
-    m.lidos = m.lidos || {}; Object.keys(fill).forEach(function (k) { m.lidos[k] = 1; });
-    m.leitura = 'ok'; m.sugF = null; renderLayer();
+    m.leitura = neTxt(d, 'nome') ? 'ok' : 'nada'; m.sugF = null;
+    if (m.fase === 'ok') Object.keys(fill).forEach(function (k) { if (/^(estilo|safra|categoria)$/.test(k)) m.resp[k] = 1; });
+    else if (m.leitura === 'ok' && fill.nome && !tinhaNome) neSegue(m);
+    renderLayer({ step: true });
     Object.keys(fill).forEach(function (k) { var el = document.querySelector('.sheet [data-f="' + k + '"]'); if (el) el.value = fill[k]; });
   }).catch(function (e) {
     if (e && e.kind === 'sessao') { toLogin(MSG.sessao); return; }
-    // função ainda não instalada (404, ou falha de rede no pedido prévio do navegador) ou sem chave: segue sem leitor nesta sessão
-    if (e && (e.status === 404 || e.kind === 'rede' || e.kind === 'leitura_sem_chave')) S.ui.semLeitor = true;
-    if (S.modal !== m || m.foto !== file) return;
-    if (S.ui.semLeitor) { m.leitura = null; } else { m.leitura = 'erro'; m.leituraMsg = (e && e.kind && MSG[e.kind] && /^leitura_/.test(e.kind)) ? e.message : MSG.leitura_falhou; }
+    // função ainda não instalada (404) ou sem chave: segue sem leitor nesta sessão; erro de rede é transitório
+    if (e && (e.status === 404 || e.kind === 'leitura_sem_chave')) S.ui.semLeitor = true;
+    if (!meu()) { m.leitura = null; return; }
+    if (S.ui.semLeitor) { m.leitura = null; } else { m.leitura = 'erro'; m.leituraMsg = (e && e.kind && (e.kind === 'rede' || (MSG[e.kind] && /^leitura_/.test(e.kind)))) ? e.message : MSG.leitura_falhou; }
     renderLayer();
   });
 }
@@ -2441,7 +2689,8 @@ function uploadFoto(file, pid) {
         D.fotos[path] = { url: URL.createObjectURL(blob), exp: Date.now() + 3500000 };
         snapshot(); render(); if (S.modal) renderLayer(); loadFicha(pid);
         toast('Foto salva.');
-        API.sign([path]).then(function (res) { var r = res && res[0]; if (r && r.signedURL) { D.fotos[path] = { url: API.signedUrl(r.signedURL), exp: Date.now() + 3500000 }; } }).catch(function () {});
+        var dd = D;
+        API.sign([path]).then(function (res) { var r = res && res[0]; if (D === dd && r && r.signedURL) { D.fotos[path] = { url: API.signedUrl(r.signedURL), exp: Date.now() + (FOTO_DIAS * 86400 - 3600) * 1000 }; guardaFotos(); } }).catch(function () {});
       });
     });
   });
@@ -2491,6 +2740,18 @@ function importarFotos(files) {
     r.fase = 'erro'; r.msg = e && e.message; draw();
   });
 }
+// "Continuar" das perguntas: confere só o que está na tela.
+function neSeguir(m) {
+  var k = nePasso(m), d = m.draft;
+  if (k === 'safra' && !yearOk(d.safra)) { m.err = 'Safra com quatro dígitos, ou “Sem” se não tiver.'; return renderLayer(); }
+  if (k === 'onde' && neTxt(d, 'nichos')) {
+    var arr = parseNichos(d.nichos), q = d.qtd || 1;
+    if (!arr || !arr.length) { m.err = 'Nichos no formato 181 ou 432–434.'; return renderLayer(); }
+    if (arr.length !== q) { m.err = (arr.length === 1 ? 'É 1 nicho' : 'São ' + arr.length + ' nichos') + ' para ' + plural(q, 'garrafa', 'garrafas') + '. Acerte a quantidade ou os nichos.'; return renderLayer(); }
+  }
+  if (k !== 'fim') neResponde(m, k);
+  renderLayer({ step: true }); topoFolha();
+}
 function resizeImage(file, max, q) {
   return new Promise(function (resolve, reject) {
     var url = URL.createObjectURL(file), img = new Image();
@@ -2533,6 +2794,7 @@ document.addEventListener('click', function (ev) {
     case 'back': goBack(x); break;
     case 'togglepw': S.ui.showPw = !S.ui.showPw; render(); var pw = document.getElementById('l-senha'); if (pw) pw.focus(); break;
     case 'retry': enterApp(); break;
+    case 'retryjson': if (x === 'ajuda' || x === 'versoes') { delete S[x]; loadJson(x, './' + x + '.json'); render(); } break;
     case 'ver': S.ui.ver = x; PREF.ver = x; savePref(); render(); break;
     case 'barver': S.ui.barVer = x; PREF.barVer = x; savePref(); render(); break;
     case 'verpais': S.ui.verPais = x === 'regiao' ? 'regiao' : 'tipo'; PREF.verPais = S.ui.verPais; savePref(); render(); break;
@@ -2554,7 +2816,7 @@ document.addEventListener('click', function (ev) {
     case 'editar': if (!guardOnline()) break; var pe = prod(x); openModal({ kind: 'editar', pid: x, draft: { avaliacao: pe.avaliacao || '', janela_inicio: pe.janela_inicio || '', janela_fim: pe.janela_fim || '', notas: pe.notas || '', nome: pe.nome, produtor: pe.produtor || '', safra: pe.safra || '', pais: pe.pais || '', regiao: pe.regiao || '', estilo: pe.estilo || '', categoria: pe.categoria || '' } }); break;
     case 'entrada': if (!canWrite() || !guardOnline()) return;
       var er = (S.route.name === 'vinho' && S.listRoute) ? S.listRoute : S.route;
-      var dn = { bar: x === 'bar' || er.name === 'bar' || er.secao === 'bar', qtd: 1, estilo: 'tinto', moeda: 'USD' };
+      var dn = { bar: x === 'bar' || er.name === 'bar' || er.secao === 'bar', qtd: 1, estilo: '', moeda: 'USD' };
       if (er.name === 'grupo' && er.chave && er.chave !== '—') {   // dentro de um grupo, já abre com o que o grupo diz
         if (er.modo === 'pais') dn.pais = er.chave;
         if (er.modo === 'regiao') { var kr = lerChaveRegiao(er.chave); if (kr.pais !== '—') dn.pais = kr.pais; if (kr.r !== '—') dn.regiao = kr.r; }
@@ -2567,11 +2829,11 @@ document.addEventListener('click', function (ev) {
     case 'step': if (m) { m.step = x; m.err = null; renderLayer({ step: true }); var sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; } break;
     case 'revisar': revisar(); var sh2 = document.querySelector('.sheet'); if (sh2) sh2.scrollTop = 0; break;
     case 'pickloc': if (m) { m.draft.loc = x; m.err = null; renderLayer(); } break;
-    case 'pickarea': if (m) { m.draft.area = m.draft.area === x ? null : x; if (m.draft.area) { m.draft.nicho = ''; m.draft.nichos = ''; var fi = document.querySelector('[data-f="nicho"],[data-f="nichos"]'); if (fi) fi.value = ''; } m.err = null; renderLayer(); } break;
+    case 'pickarea': if (m) { m.draft.area = m.draft.area === x ? null : x; if (m.draft.area) { m.draft.nicho = ''; m.draft.nichos = ''; if (m.resp) neResponde(m, 'onde'); var fi = document.querySelector('[data-f="nicho"],[data-f="nichos"]'); if (fi) fi.value = ''; } m.err = null; renderLayer(); } break;
     case 'picklivre': if (m) { var cur = String(m.draft.nichos || '').trim(); m.draft.nichos = cur ? cur + ', ' + x : x; m.draft.area = null; var fn = document.querySelector('[data-f="nichos"]'); if (fn) fn.value = m.draft.nichos; renderLayer(); } break;
     case 'pickrate': if (m) { m.draft.avaliacao = m.draft.avaliacao === x ? '' : x; renderLayer(); } break;
-    case 'pickstyle': if (m) { m.draft.estilo = x; renderLayer(); } break;
-    case 'pickcat': if (m) { m.draft.categoria = x; var fc = document.querySelector('[data-f="categoria"]'); if (fc) fc.value = x; renderLayer(); } break;
+    case 'pickstyle': if (m) { m.draft.estilo = x; if (m.kind === 'entrada') { m.ed = null; neResponde(m, 'estilo'); } renderLayer({ step: m.kind === 'entrada' }); } break;
+    case 'pickcat': if (m) { m.draft.categoria = x; var fc = document.querySelector('[data-f="categoria"]'); if (fc) fc.value = x; if (m.kind === 'entrada') { m.ed = null; neResponde(m, 'categoria'); } renderLayer({ step: m.kind === 'entrada' }); } break;
     case 'pickmoeda': if (m) { m.draft.moeda = x; renderLayer(); } break;
     case 'etype': if (m) { m.draft.bar = x === '1'; m.sugF = null; renderLayer(); } break;
     case 'qty': if (m) { m.draft.qtd = Math.max(1, Math.min(120, (m.draft.qtd || 1) + (+x))); renderLayer(); } break;
@@ -2583,6 +2845,26 @@ document.addEventListener('click', function (ev) {
     case 'domover': doMover(); break;
     case 'doeditar': doEditar(); break;
     case 'doentrada': doEntrada(); break;
+    case 'desfazerentrada': desfazerEntrada(); break;
+    case 'neoutro': if (m && m.feito && !S.busy) proximaEntrada(m); break;
+    case 'nenome': if (m && neTxt(m.draft, 'nome')) { neSegue(m); renderLayer({ step: true }); topoFolha(); } break;
+    case 'ned': if (m) { m.ed = m.ed === x ? null : x; m.sugF = null; m.err = null; renderLayer({ step: true }); var ne = m.ed && m.ed !== 'mais' && document.querySelector('.ned input'); if (ne) { ne.focus(); try { ne.setSelectionRange(ne.value.length, ne.value.length); } catch (e) {} } } break;
+    case 'nevazios': if (m) { m.verVazios = true; m.ed = x; renderLayer({ step: true }); focusSoon('.ned input'); } break;
+    case 'nelugar': if (m) { m.lugar = true; renderLayer({ step: true }); } break;
+    case 'nevolta': if (m) { m.volta = x; m.ed = null; m.err = null; m.outraQtd = false; renderLayer({ step: true }); topoFolha(); } break;
+    case 'nesafra': if (m) { m.draft.safra = x; neResponde(m, 'safra'); renderLayer({ step: true }); } break;
+    case 'neqtd': if (m) { m.draft.qtd = +x; neResponde(m, 'qtd'); renderLayer({ step: true }); } break;
+    case 'neoutraqtd': if (m) { m.outraQtd = true; renderLayer({ step: true }); } break;
+    case 'neseguir': if (m) neSeguir(m); break;
+    case 'nelivre': if (m) {
+      var nl = (parseNichos(m.draft.nichos) || []).map(String), il = nl.indexOf(x);
+      if (il >= 0) nl.splice(il, 1); else if (nl.length < (m.draft.qtd || 1)) nl.push(x); else nl = [x];
+      m.draft.nichos = nl.join(', '); m.draft.area = null; m.err = null; var fl3 = document.querySelector('[data-f="nichos"]'); if (fl3) fl3.value = m.draft.nichos;
+      if (nl.length && nl.length >= (m.draft.qtd || 1)) neResponde(m, 'onde');
+      renderLayer({ step: true });
+    } break;
+    case 'forma': if (S.me && S.me.is_admin && guardOnline()) openModal({ kind: 'forma' }); break;
+    case 'doforma': doForma(x); break;
     case 'dosenha': doSenha(); break;
     case 'sugerir': if (!guardOnline()) break; if (m) { leaveModal(function () { openModal({ kind: 'sugerir', draft: {} }); }); } else openModal({ kind: 'sugerir', draft: {} }); break;
     case 'dosugerir': doSugerir(); break;
@@ -2598,9 +2880,9 @@ document.addEventListener('click', function (ev) {
     case 'tbf': S.ui.tb.f = x; S.ui.tb.lim = 150; render(); break;
     case 'tbfora': S.ui.tb.fora = !S.ui.tb.fora; render(); break;
     case 'tbmais': S.ui.tb.lim += 150; render(); break;
-    case 'sug': if (m && m.sugItems && m.sugItems[+x]) { var fl = m.sugItems[+x].fill; Object.keys(fl).forEach(function (k) { m.draft[k] = fl[k]; var e2 = document.querySelector('.sheet [data-f="' + k + '"]'); if (e2) e2.value = fl[k]; }); m.sugF = null; m.sugItems = null; renderLayer(); } break;
+    case 'sug': if (m && m.sugItems && m.sugItems[+x]) { var fl = m.sugItems[+x].fill; Object.keys(fl).forEach(function (k) { m.draft[k] = fl[k]; var e2 = document.querySelector('.sheet [data-f="' + k + '"]'); if (e2) e2.value = fl[k]; }); m.sugF = null; m.sugItems = null; if (m.kind === 'entrada') { if (m.fase !== 'ok') neSegue(m); else { m.ed = null; ['estilo', 'categoria'].forEach(function (k) { if (neTxt(m.draft, k)) m.resp[k] = 1; }); } } renderLayer({ step: true }); } break;
     case 'maisareas': if (m) { m.maisAreas = true; renderLayer({ step: true }); } break;
-    case 'efotodel': if (m) { if (m.fotoUrl) URL.revokeObjectURL(m.fotoUrl); m.foto = null; m.fotoUrl = null; m.leitura = null; renderLayer(); } break;
+    case 'efotodel': if (m) { if (m.fotoUrl) URL.revokeObjectURL(m.fotoUrl); m.foto = null; m.fotoUrl = null; m.leitura = null; m.ed = null; renderLayer(); } break;
     case 'noticia': if (!(S.me && S.me.is_admin) || !guardOnline()) break; var nn = x ? D.noticias.filter(function (n) { return n.id === x; })[0] : null;
       openModal({ kind: 'noticia', draft: nn ? { id: nn.id, url: nn.url, titulo: nn.titulo, fonte: nn.fonte, publicada_em: nn.publicada_em || '', resumo: nn.resumo || '', termos: (nn.termos || []).join(', '), status: nn.status, motivo: nn.motivo || '' } : { status: 'rascunho' } }); break;
     case 'donoticia': doNoticia(x === 'rascunho' ? 'rascunho' : 'publicada'); break;
@@ -2616,11 +2898,11 @@ document.addEventListener('input', function (ev) {
   var f = t.getAttribute && t.getAttribute('data-f');
   if (f && S.modal) {
     S.modal.draft[f] = t.value;
-    if (S.modal.lidos && S.modal.lidos[f]) { delete S.modal.lidos[f]; t.removeAttribute('data-lido'); }
-    if (S.modal.kind === 'entrada' && S.modal.step !== 'conf') { var sf = /^(nome|produtor|pais|regiao)$/.test(f) ? f : null; if (sf || S.modal.sugF || f === 'safra') { S.modal.sugF = sf; renderLayer(); } }
+    var ehNicho = (f === 'nicho' || f === 'nichos') && !!t.value;
+    if (ehNicho) S.modal.draft.area = null;
+    if (S.modal.kind === 'entrada' && S.modal.step !== 'conf') { var sf = /^(nome|produtor|pais|regiao)$/.test(f) ? f : null; if (sf || S.modal.sugF || f === 'safra' || f === 'nichos') { S.modal.sugF = sf; renderLayer(); } }
     if (f === 'termos' && S.modal.kind === 'noticia') { var lg = document.getElementById('n-liga'); if (lg) lg.textContent = ligaTxt(t.value); }
-    if (f === 'nicho' && t.value) { S.modal.draft.area = null; var on = document.querySelector('[data-a="pickarea"][aria-pressed="true"]'); if (on) on.setAttribute('aria-pressed', 'false'); }
-    if (f === 'nichos' && t.value) { S.modal.draft.area = null; var on2 = document.querySelector('[data-a="pickarea"][aria-pressed="true"]'); if (on2) on2.setAttribute('aria-pressed', 'false'); }
+    if (ehNicho) { var on = document.querySelector('[data-a="pickarea"][aria-pressed="true"]'); if (on) on.setAttribute('aria-pressed', 'false'); }
   }
 });
 document.addEventListener('change', function (ev) {
@@ -2632,7 +2914,7 @@ document.addEventListener('change', function (ev) {
     var mf = S.modal, fl2 = t.files[0]; t.value = '';
     if (!/^image\//.test(fl2.type || 'image/')) { mf.err = 'Escolha uma imagem.'; renderLayer(); return; }
     if (mf.fotoUrl) URL.revokeObjectURL(mf.fotoUrl);
-    mf.foto = fl2; mf.fotoUrl = URL.createObjectURL(fl2); mf.err = null; mf.leitura = null; renderLayer();
+    mf.foto = fl2; mf.fotoUrl = URL.createObjectURL(fl2); mf.err = null; mf.leitura = null; if (mf.ed === 'foto') mf.ed = null; renderLayer();
     lerRotulo(fl2);
   }
   if (t.id === 'f-sug' && t.files && t.files[0]) { importarSugestoes(t.files[0]); t.value = ''; }
@@ -2651,6 +2933,27 @@ document.addEventListener('toggle', function (ev) {
   if (ev.target && ev.target.classList && ev.target.classList.contains('adega-sw')) S.ui.adegaOpen = !!ev.target.open;
 }, true);
 document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Tab' && S.modal) {
+    var panel = document.querySelector('#layer [data-panel]');
+    if (panel) {
+      var list = Array.prototype.filter.call(
+        panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+        function (el) {
+          if (el.closest('[hidden]')) return false;
+          var cs = getComputedStyle(el);
+          return cs.display !== 'none' && cs.visibility !== 'hidden';
+        }
+      );
+      if (!list.length) { ev.preventDefault(); panel.focus(); return; }
+      var first = list[0], last = list[list.length - 1], act = document.activeElement;
+      if (ev.shiftKey) {
+        if (act === first || act === panel || !panel.contains(act)) { ev.preventDefault(); last.focus(); }
+      } else {
+        if (act === last || !panel.contains(act)) { ev.preventDefault(); first.focus(); }
+      }
+      return;
+    }
+  }
   if (ev.key === 'Escape' && tipOpen) { hideTip(); return; }
   if (ev.key === 'Escape' && S.modal) { closeModal(); return; }
   if (ev.key === 'Escape' && isWide() && S.phase === 'app' && S.route.name === 'vinho') { goBack(routeHash(S.listRoute || { name: 'vinhos' })); return; }
@@ -2661,14 +2964,35 @@ document.addEventListener('keydown', function (ev) {
     if (S.route.name === 'busca') focusSoon('#q'); else go('#/busca');
     return;
   }
+  if (ev.key === 'Enter' && S.modal && S.modal.kind === 'entrada' && !S.modal.feito && ev.target.tagName === 'INPUT' && ev.target.getAttribute('data-f')) {
+    var me = S.modal; ev.preventDefault();
+    if (me.fase !== 'ok') { if (neTxt(me.draft, 'nome')) { neSegue(me); renderLayer({ step: true }); } }
+    else if (me.ed && me.ed !== 'mais') { me.ed = null; me.sugF = null; me.err = null; renderLayer({ step: true }); }
+    else if (formaCadastro() === 'perguntas' && nePasso(me) !== 'fim') neSeguir(me); else ev.target.blur();
+    return;
+  }
   if (ev.key === 'Enter' && ev.target.id === 'q') ev.target.blur();
   if (ev.key === 'Enter' && ev.target.getAttribute && ev.target.getAttribute('data-tb')) {   // tabela: Enter grava e desce uma linha
     var tr = ev.target.closest('tr'), nx = tr && tr.nextElementSibling, alvo = nx && nx.querySelector('[data-tb="' + ev.target.getAttribute('data-tb') + '"]');
     ev.preventDefault(); if (alvo) { alvo.focus(); if (alvo.select) alvo.select(); } else ev.target.blur();
   }
 });
-window.addEventListener('online', function () { S.ui.offline = false; render(); if (S.phase === 'app') sync(true); });
+window.addEventListener('online', function () {
+  S.ui.offline = false;
+  limpaErroJson();
+  render();
+  if (S.phase === 'app') sync(true);
+});
 window.addEventListener('offline', function () { S.ui.offline = true; render(); });
+if (window.visualViewport) {
+  var syncKb = function () {
+    var vv = window.visualViewport;
+    var kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty('--kb', (kb > 40 ? kb : 0) + 'px');
+  };
+  window.visualViewport.addEventListener('resize', syncKb);
+  window.visualViewport.addEventListener('scroll', syncKb);
+}
 var hiddenAt = 0;
 document.addEventListener('visibilitychange', function () {
   if (document.hidden) { hiddenAt = Date.now(); return; }
@@ -2693,9 +3017,9 @@ function start() {
   if (!API.session()) { S.phase = 'login'; return render(); }
   var meta = (function () { try { var s = API.session(); return JSON.parse(localStorage.getItem('adega.cache.v1.' + s.user.id + '.meta')); } catch (e) { return null; } })();
   if (meta && meta.me) {
-    S.me = meta.me; S.adegas = meta.adegas || []; S.adegaId = meta.adegaId;
+    S.me = meta.me; S.adegas = meta.adegas || []; S.formas = meta.formas || {}; S.adegaId = meta.adegaId;
     var snap = S.adegaId ? store(cacheKey(S.adegaId)) : null;
-    if (snap) { applyAdegaData(snap); S.ui.syncedAt = snap.at; S.phase = 'app'; render(); if (S.route.name === 'vinho') loadFicha(S.route.id); }
+    if (snap) { applyAdegaData(snap); leFotos(); S.ui.syncedAt = snap.at; S.phase = 'app'; render(); if (S.route.name === 'vinho') loadFicha(S.route.id); }
   }
   if (S.phase !== 'app') { S.phase = 'loading'; render(); }
   loadMe().then(function () {
@@ -2720,6 +3044,6 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || CFG.force
     });
   }).catch(function () {});
 }
-window.__adega = { S: S, D: D, X: function () { return X; }, API: API };
+window.__adega = { S: S, get D() { return D; }, X: function () { return X; }, API: API };
 boot();
 })();

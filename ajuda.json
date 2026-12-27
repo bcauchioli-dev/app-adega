@@ -75,8 +75,9 @@
         {
           "p": "Como cadastro uma garrafa nova?",
           "r": [
-            "Toque no botão + e preencha os dados. Se tirar uma foto do rótulo, o app lê e preenche os campos para você; os que ele preencheu ficam marcados em dourado até você conferir.",
-            "Informe o nicho ou a área onde a garrafa vai ficar, toque em Revisar e confirme."
+            "Toque no botão + e fotografe o rótulo, ou escreva o nome. O app lê a foto e mostra o vinho para você conferir.",
+            "Se algo estiver errado ou faltando, toque nele para corrigir. Avaliação, preço e observações ficam no fim, para quem quiser.",
+            "Diga onde a garrafa vai ficar e toque em Guardar. Depois você pode cadastrar outro, ver a ficha ou desfazer."
           ]
         },
         {
@@ -94,6 +95,7 @@
         {
           "p": "Cadastrei uma garrafa ou um vinho por engano. Como excluo?",
           "r": [
+            "Se acabou de cadastrar um vinho, toque em “Desfazer” na tela que confirma que ele foi guardado. Vale por 10 minutos, para quem fez o cadastro.",
             "No fim da ficha do vinho, toque em “Excluir garrafa ou rótulo”. Escolha se sai uma garrafa ou o rótulo inteiro, escreva o motivo, revise e confirme.",
             "Logo depois aparece um aviso com o botão “Desfazer”. Passado esse momento, quem administra o app consegue restaurar: nada é apagado de vez.",
             "Só quem é dono da adega vê essa opção. Garrafa que foi aberta não se exclui: registre em “Abrir uma garrafa”."

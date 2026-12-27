@@ -139,7 +139,14 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .row .nm{font-family:var(--serif);font-size:18px;line-height:1.3;overflow-wrap:anywhere}
 .row .meta{font-family:var(--serif);font-style:italic;font-size:13.5px;color:var(--muted);line-height:1.3}
 .row .qty{font-size:21px;font-weight:300;color:var(--fg2);flex:none;min-width:24px;text-align:right;letter-spacing:-.02em}
+.rtags{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1)}
 .loc{font-size:12px;font-weight:700;color:var(--gold-fg);background:var(--surface2);border:1px solid var(--line2);border-radius:5px;padding:2px var(--space-2);align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rtag{font-size:11.5px;font-weight:700;color:var(--gold-fg);background:var(--gold-bg);border:1px solid var(--gold-line);border-radius:5px;padding:2px var(--space-2);white-space:nowrap}
+.sortbar{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-2) 0 0}
+.sortbar span{font-size:12px;color:var(--muted)}
+.sortbar button{min-height:40px;padding:0 var(--space-3);border-radius:6px;border:1px solid var(--line);background:var(--surface);font-size:12.5px;color:var(--muted);transition:background .15s,color .15s,border-color .15s}
+.sortbar button[aria-pressed="true"]{background:var(--gold-bg);color:var(--gold-fg);border-color:var(--gold-ui);font-weight:600}
+.nocup{color:var(--gold-fg);font-size:13px}
 .flag{color:var(--gold-fg)}
 .flag.late{color:var(--wine-fg)}
 .thumb{width:48px;height:60px;flex:none;border-radius:6px;border:1px solid var(--line2);overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;background:var(--surface2);box-shadow:inset 0 1px 0 var(--edge)}
@@ -254,7 +261,9 @@ a.card:active{transform:scale(.97)}
 .ring-meta b{font-size:20px;font-weight:300;line-height:1.1;letter-spacing:-.02em}
 .ring-meta b small{font-size:12px;font-weight:500;color:var(--muted);margin-left:var(--space-1)}
 .ring-meta span{font-size:12px;color:var(--muted);line-height:1.25}
-.bars{display:grid;grid-template-columns:minmax(0,96px) 1fr auto;gap:var(--space-3) var(--space-3);align-items:center;font-size:13.5px}
+.bars{display:flex;flex-direction:column;gap:var(--space-2);font-size:13.5px}
+.bars .brow{display:grid;grid-template-columns:minmax(0,96px) 1fr auto;gap:var(--space-3);align-items:center;padding:var(--space-1) var(--space-2);margin:0 calc(var(--space-2) * -1);border-radius:6px;transition:background .15s}
+.bars .brow:hover{background:var(--surface2)}
 .bars .t{height:10px;position:relative;display:flex;align-items:center;background:repeating-linear-gradient(to right,var(--line) 0 1px,transparent 1px 20%)}
 .bars .t::before{content:"";position:absolute;left:0;right:0;height:1px;background:var(--line2)}
 .bars .t i{position:relative;height:3px;border-radius:2px;background:var(--wine)}
@@ -642,6 +651,7 @@ html.vt-flat .top,html.vt-flat .dock,html.vt-flat .actions{view-transition-name:
   html.sideon .ib[data-a=menu],html.sideon .ib-sp,html.sideon .hhero .hsearch,html.sideon .hhero .hrecent,html.sideon #screen .top a[href="#/busca"]{display:none}
   html.sideon #screen .content{padding-bottom:var(--space-8)}
   html.sideon .toasts{bottom:var(--space-5);left:calc(50% + var(--side-w) / 2);transition:left .28s var(--ease)}
+  html.sideon.detailon .toasts{left:calc((100% + var(--side-w) - min(480px,38vw)) / 2)}
   /* rail e sidebar retrátil */
   #side-in{display:flex;flex-direction:column;flex:1;min-height:0}
   .shead{flex:none;padding:var(--space-3) var(--space-3) var(--space-2);border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:var(--space-1)}
@@ -714,6 +724,11 @@ html.vt-flat .top,html.vt-flat .dock,html.vt-flat .actions{view-transition-name:
   .layer.open .sheet{opacity:1}
   .viewer .vin{width:min(760px,100%)}
   .sheet .grab{display:none}
+}
+@media (min-width:960px) and (max-width:1180px){
+  html.sideon.detailon #detail{width:min(400px,36vw)}
+  html.sideon.detailon #app{padding-right:min(400px,36vw)}
+  html.sideon.detailon .toasts{left:calc((100% + var(--side-w) - min(400px,36vw)) / 2)}
 }
 @container scr (min-width:700px){
   .home::before{width:900px;height:560px;top:-220px}

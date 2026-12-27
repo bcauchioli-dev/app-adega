@@ -6,6 +6,18 @@
   ],
   "versoes": [
     {
+      "versao": "1.14.0",
+      "data": "2026-12-27",
+      "titulo": "Busca mais completa e listas mais claras",
+      "mudancas": [
+        "A busca agora encontra vinhos por uva e pontuação, ignora hífens (como Saint-Julien e Saint Julien) e mantém os espaços entre as palavras destacadas.",
+        "Listas de vinhos ganharam ordenação rápida (Padrão, Safra, Avaliação e Quantidade) e selo discreto para Ícone e A+.",
+        "Consumidos agora mostram também as anotações de consumo.",
+        "Na Nova entrada, o app avisa quando um nicho digitado já está ocupado e sugere o próximo nicho livre ao cadastrar outro em seguida.",
+        "No computador, telas médias dão mais respiro à lista com a ficha aberta, e os avisos rápidos ficam centralizados sobre a lista."
+      ]
+    },
+    {
       "versao": "1.13.1",
       "data": "2026-12-26",
       "titulo": "Mais estabilidade e leitura melhor",

@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 
-var VERSION = '1.13.1';
+var VERSION = '1.14.0';
 var FOTO_DIAS = 7;   // validade do link de cada foto; o mesmo link entre aberturas deixa o navegador reaproveitar a imagem
 var CFG = window.APP_CONFIG || {};
 var YEAR = new Date().getFullYear();
@@ -18,6 +18,7 @@ var NOTA_LEGADO = 'Consumo registrado na planilha antiga (sem data)';
 /* ------------------------------------------------------------------ utilitários */
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function norm(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function normQ(s) { return norm(s).replace(/[-–—]+/g, ' ').replace(/\s+/g, ' ').trim(); }
 function nfmt(n) { return Number(n).toLocaleString('pt-BR'); }
 function plural(n, a, b) { return nfmt(n) + ' ' + (n === 1 ? a : b); }
 function cmp(a, b) { return String(a).localeCompare(String(b), 'pt', { sensitivity: 'base' }); }
@@ -34,7 +35,7 @@ function dayLabel(s) {
 }
 function money(v, m) { if (v == null || v === '') return ''; return (m === 'BRL' ? 'R$ ' : 'US$ ') + Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }); }
 function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return undefined; } }
-function strip(html) { return html.replace(/>\s+</g, '><').trim(); }
+function strip(html) { return html.replace(/>\s*\n\s*</g, '><').trim(); }
 
 function svg(d, extra) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"' + (extra || '') + '>' + d + '</svg>'; }
 var I = {
@@ -435,6 +436,17 @@ function groupTitle(mode, key) {
   if (mode === 'local') { if (key === 'none') return 'Sem local'; if (key.indexOf('a:') === 0) { var L = D.locais.get(key.slice(2)); return L ? L.nome : 'Local'; } var a = parseInt(key.slice(1), 10); return 'Nichos ' + pad(a || 1) + '–' + pad(a + 99); }
   return '';
 }
+function ordenaGrupo(ids, ord) {
+  if (ord !== 'safra' && ord !== 'avaliacao' && ord !== 'qtd') return sortProducts(ids);
+  var faixas = ord === 'avaliacao' ? escala() : null;
+  var idx = function (p) { var i = faixas.indexOf(p.avaliacao || ''); return i < 0 ? 99 : i; };
+  return ids.slice().sort(function (a, b) {
+    var pa = prod(a), pb = prod(b);
+    if (ord === 'safra') return (pa.safra || 9999) - (pb.safra || 9999) || cmp(pa.nome, pb.nome);
+    if (ord === 'avaliacao') return (idx(pa) - idx(pb)) || cmp(pa.nome, pb.nome) || (pa.safra || 0) - (pb.safra || 0);
+    return (stock(b).length - stock(a).length) || cmp(pa.nome, pb.nome);
+  });
+}
 function sortProducts(ids) {
   return ids.slice().sort(function (a, b) { var pa = prod(a), pb = prod(b); return cmp(pa.nome, pb.nome) || (pa.safra || 0) - (pb.safra || 0); });
 }
@@ -628,8 +640,12 @@ function openModal(m) {
   if (!replacing) layer.lastFocus = document.activeElement;
   renderLayer();
 }
+function revokeModalFoto(m) {
+  if (m && m.fotoUrl) { try { URL.revokeObjectURL(m.fotoUrl); } catch (e) {} m.fotoUrl = null; }
+}
 function closeModal(fromHistory) {
   if (!S.modal) return;
+  revokeModalFoto(S.modal);
   S.modal = null;
   if (!fromHistory && history.state && history.state.modal) { try { history.back(); } catch (e) {} }
   setBgInert(false);
@@ -676,6 +692,7 @@ function animateStep(el, h0) {
 }
 function closeLayerNow() {
   clearTimeout(layer.timer);
+  revokeModalFoto(S.modal);
   var el = document.getElementById('layer'); if (el) el.innerHTML = '';
   layer.state = 'closed'; layer.type = null;
   setBgInert(false);
@@ -684,6 +701,7 @@ function closeLayerNow() {
 /* sai de uma folha ou do menu e só então navega (o voltar do aparelho continua coerente) */
 function leaveModal(fn) {
   var popping = !!S.modal && history.state && history.state.modal;
+  revokeModalFoto(S.modal);
   S.modal = null;
   var done = function () {
     if (fn) fn();
@@ -871,8 +889,9 @@ function toLogin(msg) {
   API.signOut();
   clearUserCaches();
   S.phase = 'login'; S.me = null; S.adegas = []; S.formas = {}; S.adegaId = null; S.ui.loginErr = msg || null; S.ui.loginBusy = false;
-  S.excl = null; S.listRoute = null; S.ui.tb = null; S.ui.qf = null; S.ui.adegaOpen = false; S.ui.semIA = false; S.ui.semLeitor = false;
+  S.excl = null; S.listRoute = null; S.ui.tb = null; S.ui.qf = null; S.ui.ord = 'padrao'; S.ui.adegaOpen = false; S.ui.semIA = false; S.ui.semLeitor = false;
   fotoErro = {}; clearTimeout(fotoT);
+  revokeModalFoto(S.modal);
   S.modal = null; closeLayerNow();
   if (history.state && history.state.modal) { try { history.replaceState(null, ''); } catch (e) {} }
   D = { produtos: new Map(), garrafas: new Map(), locais: new Map(), movs: [], alts: [], nomes: new Map(), membros: [], fotos: {}, noticias: [], cons: [], sugs: [], ia: [] };
@@ -931,8 +950,10 @@ function wineRow(id, ctx) {
   var dot = (j.k === 'ultimo' || j.k === 'passou') ? '<i class="jdot" aria-hidden="true"></i><span class="sr">, ' + (j.k === 'ultimo' ? 'último ano da janela de consumo' : 'passou da janela de consumo') + '</span>' : '';
   var lab = locLabel(gs, false), noSafra = !fotoUrl(p, true) && !(p.secao === 'bar' && p.tipo !== 'vinho') && !!safra(p);
   var meta = metaLine(p, ctx, noSafra);
+  var rtag = (ctx !== 'avaliacao' && (p.avaliacao === 'Ícone' || p.avaliacao === 'A+')) ? '<span class="rtag">' + esc(p.avaliacao) + '</span>' : '';
+  var tags = (lab || rtag) ? '<span class="rtags">' + (lab ? '<span class="loc">' + esc(lab) + '</span>' : '') + rtag + '</span>' : '';
   return '<a class="row" data-k="' + id + '" href="#/v/' + id + '">' + thumb(p) +
-    '<span class="info"><span class="nm">' + esc(p.nome) + dot + '</span>' + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '') + (lab ? '<span class="loc">' + esc(lab) + '</span>' : '') + '</span>' +
+    '<span class="info"><span class="nm">' + esc(p.nome) + dot + '</span>' + (meta ? '<span class="meta">' + esc(meta) + '</span>' : '') + tags + '</span>' +
     '<span class="qty" aria-label="' + plural(gs.length, 'garrafa', 'garrafas') + '">' + gs.length + '</span></a>';
 }
 function topBar(left, title, sub, right, serif) {
@@ -1070,6 +1091,11 @@ function viewGroup(r) {
   if (!bar && r.modo !== 'tipo') STYLE_ORDER.forEach(function (e) { var f = ids.filter(function (id) { return prod(id).estilo === e; }); if (f.length) chips.push(['t:' + e, STYLE_NAME[e] + ' · ' + countB(f)]); });
   if (!chips.some(function (c) { return c[0] === chip; })) chip = 'todos';
   var shown = ids.filter(function (id) { var p = prod(id); if (chip === 'todos') return true; if (chip.indexOf('a:') === 0) return p.avaliacao === chip.slice(2); if (chip.indexOf('t:') === 0) return p.estilo === chip.slice(2); return true; });
+  var ord = S.ui.ord || 'padrao';
+  var podeOrd = shown.length >= 2 && r.modo !== 'abrir' && !(r.modo === 'local' && r.chave.charAt(0) === 'n');
+  var ordBar = podeOrd ? '<div class="sortbar" role="group" aria-label="Ordenar lista"><span>Ordenar</span>' +
+    [['padrao', 'Padrão'], ['safra', 'Safra'], ['avaliacao', 'Avaliação'], ['qtd', 'Qtd']].filter(function (o) { return !(bar && o[0] === 'avaliacao'); })
+      .map(function (o) { return '<button type="button" data-a="ord" data-x="' + o[0] + '" aria-pressed="' + (ord === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div>' : '';
   var sections = [];
   if (r.modo === 'abrir') {
     var ul = shown.filter(function (id) { return janela(prod(id)).k === 'ultimo'; }), ps = shown.filter(function (id) { return janela(prod(id)).k === 'passou'; });
@@ -1077,23 +1103,23 @@ function viewGroup(r) {
     if (ul.length) sections.push({ t: 'Último ano da janela', ids: sortProducts(ul), gold: true });
     if (ps.length) sections.push({ t: 'Passaram da janela', ids: ps });
   } else if (r.modo === 'pais') {
-    groupsFor('tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
+    groupsFor('tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: ordenaGrupo(g.ids, ord) }); });
   } else if (r.modo === 'regiao') {
     var porSub = groupsFor('sub', ids).some(function (g) { return g.key !== '—'; });
-    groupsFor(porSub ? 'sub' : 'tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
+    groupsFor(porSub ? 'sub' : 'tipo', shown).forEach(function (g) { sections.push({ t: g.label, ids: ordenaGrupo(g.ids, ord) }); });
   } else if (r.modo === 'local' && r.chave.charAt(0) === 'n') {
     sections.push({ t: null, ids: shown.slice().sort(function (a, b) { return firstNicho(a) - firstNicho(b) || cmp(prod(a).nome, prod(b).nome); }) });
   } else if (bar || r.modo === 'local') {
-    sections.push({ t: null, ids: sortProducts(shown) });
+    sections.push({ t: null, ids: ordenaGrupo(shown, ord) });
   } else {
-    groupsFor('pais', shown).forEach(function (g) { sections.push({ t: g.label, ids: sortProducts(g.ids) }); });
+    groupsFor('pais', shown).forEach(function (g) { sections.push({ t: g.label, ids: ordenaGrupo(g.ids, ord) }); });
   }
-  var ctx = r.modo === 'pais' || r.modo === 'regiao' ? r.modo : (bar ? 'cat' : '');
+  var ctx = r.modo === 'pais' || r.modo === 'regiao' || r.modo === 'avaliacao' ? r.modo : (bar ? 'cat' : '');
   var body = sections.map(function (s) {
     return (s.t ? '<div class="sub-h" data-k="h:' + esc(s.t) + '"><h2 class="' + (s.gold ? 'gold' : '') + '">' + esc(s.t) + '</h2><span>' + plural(countB(s.ids), 'garrafa', 'garrafas') + '</span></div>' : '<div style="height:10px"></div>') +
       '<div class="list" data-k="l:' + esc(s.t || '') + '">' + s.ids.map(function (id) { return wineRow(id, ctx); }).join('') + '</div>';
   }).join('');
-  return head + '<main class="wrap content">' + verPais + (chips.length > 2 ? '<div class="chips" role="group" aria-label="Filtros">' + chips.map(function (c) { return '<button class="chip" type="button" data-a="chip" data-x="' + esc(c[0]) + '" data-ck="' + esc(ck) + '" aria-pressed="' + (chip === c[0]) + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>' : '') + body + '</main>';
+  return head + '<main class="wrap content">' + verPais + (chips.length > 2 ? '<div class="chips" role="group" aria-label="Filtros">' + chips.map(function (c) { return '<button class="chip" type="button" data-a="chip" data-x="' + esc(c[0]) + '" data-ck="' + esc(ck) + '" aria-pressed="' + (chip === c[0]) + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>' : '') + ordBar + body + '</main>';
 }
 function feedIcon(t) {
   if (t === 'consumo') return '<span class="ico c">' + I.glass + '</span>';
@@ -1259,11 +1285,15 @@ function dist1(a, b) {
   return e + (la - i) + (lb - j) <= 1;
 }
 function buscar(q) {
-  var res = [], qn = q.replace(/^nichos?\s*/, ''), isNum = /^\d{1,4}$/.test(qn);
-  var toks = q.split(/\s+/).filter(Boolean);
+  var res = [], qNorm = normQ(q), qn = qNorm.replace(/^nichos?\s*/, ''), isNum = /^\d{1,4}$/.test(qn);
+  var toks = qNorm.split(/\s+/).filter(Boolean);
   var ocas = new Map();
-  D.movs.forEach(function (m) { if (m.ocasiao || m.com_quem || (m.nota && m.nota !== NOTA_IMPORT)) { var g = D.garrafas.get(m.garrafa_id); if (g) { var t = norm([m.ocasiao, m.com_quem, m.nota].join(' ')); ocas.set(g.produto_id, (ocas.get(g.produto_id) || '') + ' ' + t); } } });
-  function campos(p) { return [['nome', p.nome], ['produtor', p.produtor], ['região', p.regiao], ['país', p.pais], ['tipo', STYLE_ONE[p.estilo] || p.categoria], ['categoria', p.categoria], ['notas', p.notas]]; }
+  D.movs.forEach(function (m) { if (m.ocasiao || m.com_quem || (m.nota && m.nota !== NOTA_IMPORT)) { var g = D.garrafas.get(m.garrafa_id); if (g) { var t = normQ([m.ocasiao, m.com_quem, m.nota].join(' ')); ocas.set(g.produto_id, (ocas.get(g.produto_id) || '') + ' ' + t); } } });
+  function campos(p) {
+    var uvas = Array.isArray(p.uvas) ? p.uvas.join(' ') : (p.uvas || '');
+    var pts = (p.pontuacoes || []).map(function (x) { return [x.nota, x.fonte || x.sigla].filter(Boolean).join(' '); }).join(' ');
+    return [['nome', p.nome], ['produtor', p.produtor], ['região', p.regiao], ['país', p.pais], ['tipo', STYLE_ONE[p.estilo] || p.categoria], ['categoria', p.categoria], ['uvas', uvas], ['pontuação', pts], ['notas', p.notas]];
+  }
   function passo(aprox) {
     D.produtos.forEach(function (p) {
       var gs = stock(p.id), hit = null, f = campos(p), k;
@@ -1273,16 +1303,16 @@ function buscar(q) {
           if (gs.some(function (g) { var L = locOf(g); return isNicho(L) && nichoNum(L) === n; })) hit = 'nicho';
           else if (qn.length === 4 && p.safra === n) hit = 'safra';
         }
-        if (!hit) for (k = 0; k < f.length; k++) if (f[k][1] && norm(f[k][1]).indexOf(q) >= 0) { hit = f[k][0]; break; }
+        if (!hit) for (k = 0; k < f.length; k++) if (f[k][1] && normQ(f[k][1]).indexOf(qNorm) >= 0) { hit = f[k][0]; break; }
         if (!hit && toks.length > 1) {
-          var tudo = norm(f.map(function (x) { return x[1] || ''; }).join(' ') + ' ' + (p.safra || ''));
-          if (toks.every(function (t) { return tudo.indexOf(t) >= 0; })) { for (k = 0; k < f.length; k++) if (f[k][1] && norm(f[k][1]).indexOf(toks[0]) >= 0) { hit = f[k][0]; break; } hit = hit || 'safra'; }
+          var tudo = normQ(f.map(function (x) { return x[1] || ''; }).join(' ') + ' ' + (p.safra || ''));
+          if (toks.every(function (t) { return tudo.indexOf(t) >= 0; })) { for (k = 0; k < f.length; k++) if (f[k][1] && normQ(f[k][1]).indexOf(toks[0]) >= 0) { hit = f[k][0]; break; } hit = hit || 'safra'; }
         }
-        if (!hit && gs.some(function (g) { var L = locOf(g); return L && !isNicho(L) && norm(L.nome).indexOf(q) >= 0; })) hit = 'local';
-        if (!hit && (ocas.get(p.id) || '').indexOf(q) >= 0) hit = 'histórico';
+        if (!hit && gs.some(function (g) { var L = locOf(g); return L && !isNicho(L) && normQ(L.nome).indexOf(qNorm) >= 0; })) hit = 'local';
+        if (!hit && (ocas.get(p.id) || '').indexOf(qNorm) >= 0) hit = 'histórico';
       } else {
         for (k = 0; k < 4 && !hit; k++) {
-          var ws = norm(f[k][1] || '').split(/[^a-z0-9]+/).filter(Boolean);
+          var ws = normQ(f[k][1] || '').split(/[^a-z0-9]+/).filter(Boolean);
           if (toks.every(function (t) { return t.length < 4 ? ws.indexOf(t) >= 0 : ws.some(function (w) { return dist1(t, w) || (t.length >= 5 && dist1(t, w.slice(0, t.length))); }); })) hit = f[k][0];
         }
       }
@@ -1291,14 +1321,14 @@ function buscar(q) {
   }
   passo(false);
   var aprox = false;
-  if (!res.length && !isNum && q.length >= 4) { passo(true); aprox = res.length > 0; }
+  if (!res.length && !isNum && qNorm.length >= 4) { passo(true); aprox = res.length > 0; }
   res.sort(function (a, b) { return ((b.h === 'nome') - (a.h === 'nome')) || cmp(prod(a.id).nome, prod(b.id).nome) || (prod(a.id).safra || 0) - (prod(b.id).safra || 0); });
   var grupos = [];
-  if (!isNum && q.length >= 2) {
+  if (!isNum && qNorm.length >= 2) {
     var add = function (modo, tipo, pool, secao) {
       groupsFor(modo, pool).forEach(function (g) {
         if (g.key === '—' || g.key === 'none' || (modo === 'local' && g.key.indexOf('a:') !== 0)) return;
-        if (norm(g.label).indexOf(q) >= 0) grupos.push({ label: g.label, tipo: tipo, n: g.n, href: hrefGroup(modo, g.key, secao) });
+        if (normQ(g.label).indexOf(qNorm) >= 0) grupos.push({ label: g.label, tipo: tipo, n: g.n, href: hrefGroup(modo, g.key, secao) });
       });
     };
     add('pais', 'país', X.adega); add('tipo', 'tipo de vinho', X.adega); add('avaliacao', 'avaliação', X.adega); add('local', 'local', X.adega); add('cat', 'categoria do bar', X.bar, 'bar');
@@ -1365,7 +1395,7 @@ function viewPainel() {
     return '<div class="ring-it"><svg class="ring-svg" viewBox="0 0 40 40" aria-hidden="true"><circle class="rk" cx="20" cy="20" r="16"/><circle class="rv" cx="20" cy="20" r="16" style="stroke:' + s[1] + '" stroke-dasharray="' + d + ' ' + c + '"/></svg><div class="ring-meta"><b>' + nfmt(v) + '<small>' + pct + '%</small></b><span>' + s[2] + '</span></div></div>';
   }).join('');
   var gp = groupsFor('pais', A).sort(function (a, b) { return b.n - a.n; }).slice(0, 8), mx = gp.length ? gp[0].n : 1;
-  var bars = gp.map(function (g) { return '<a href="' + hrefGroup('pais', g.key) + '" style="display:contents"><span>' + esc(g.label) + '</span><span class="t"><i style="width:' + (100 * g.n / mx).toFixed(1) + '%"></i></span><span class="n"><b>' + g.n + '</b> · ' + Math.round(100 * g.n / (nA || 1)) + '%</span></a>'; }).join('');
+  var bars = gp.map(function (g) { return '<a class="brow" href="' + hrefGroup('pais', g.key) + '"><span>' + esc(g.label) + '</span><span class="t"><i style="width:' + (100 * g.n / mx).toFixed(1) + '%"></i></span><span class="n"><b>' + g.n + '</b> · ' + Math.round(100 * g.n / (nA || 1)) + '%</span></a>'; }).join('');
   var cons = feedItems(D.movs.filter(function (m) { return m.tipo === 'consumo'; }), []).slice(0, 5);
   return head + '<main class="wrap content pgrid"><div class="cards">' +
     '<div class="card"><span class="k">Total</span><span class="v">' + nfmt(nA + nB) + '</span><span class="s">garrafas em estoque</span></div>' +
@@ -1442,6 +1472,7 @@ function viewConsumidos() {
     if (!it.legado) meta.push('por ' + nomeUsuario(m.usuario_id));
     if (m.ocasiao) meta.push(m.ocasiao);
     if (m.com_quem) meta.push('com ' + m.com_quem);
+    if (m.nota && m.nota !== NOTA_IMPORT && m.nota !== NOTA_LEGADO && !/desfeit/i.test(m.nota)) meta.push(m.nota);
     html += '<a class="fi" data-k="c:' + m.id + '" href="#/v/' + it.pid + '">' + feedIcon('consumo') + '<span class="t"><b>' + esc(p.nome) + '</b>' + (safra(p) ? ' ' + esc(safra(p)) : '') + '</span><span class="d">' + (it.legado ? '' : esc(fmtDate(it.at))) + '</span><span class="m">' + esc(meta.join(' · ') || (it.legado ? 'registrado na planilha antiga' : '')) + '</span></a>';
   });
   return head + '<main class="wrap content"><div class="feed">' + html + '</div></main>';
@@ -1777,12 +1808,25 @@ function neCampo(m, k) {
   }
   return inp + (/^(nome|produtor|pais|regiao)$/.test(k) ? sugBox(m, 'sg-ed', [k]) : '');
 }
+function nichoOcupado(n) {
+  var achou = null;
+  D.garrafas.forEach(function (g) {
+    if (achou || g.status !== 'em_estoque' || !g.local_id) return;
+    var L = D.locais.get(g.local_id);
+    if (isNicho(L) && nichoNum(L) === n) achou = prod(g.produto_id) || { nome: 'outro item' };
+  });
+  return achou;
+}
 function neOnde(m) {
-  var d = m.draft, livres = freeNichos(Math.max(2, Math.min(6, d.qtd || 1))), ar = areasPorUso(), sel = (parseNichos(d.nichos) || []).map(String);
+  var d = m.draft, livres = freeNichos(Math.max(2, Math.min(6, d.qtd || 1))), ar = areasPorUso(), selArr = parseNichos(d.nichos) || [], sel = selArr.map(String);
+  if (m.sugNicho && !nichoOcupado(m.sugNicho)) livres = [m.sugNicho].concat(livres.filter(function (n) { return n !== m.sugNicho; }));
+  var ocupados = selArr.map(function (n) { var p = nichoOcupado(n); return p ? 'Nicho ' + pad(n) + ' já tem ' + p.nome : null; }).filter(Boolean);
   var arV = m.lugar && !neTxt(d, 'nichos') ? ar : ar.slice(0, 2);   // com o nicho escrito, a lista de áreas se recolhe
   if (d.area && !arV.some(function (L) { return L.id === d.area; })) arV = arV.concat(ar.filter(function (L) { return L.id === d.area; }));
   var campo = m.lugar || !(livres.length || ar.length);
-  return '<div class="nonde">' + (campo ? '<label class="nfld">Número do nicho<input data-f="nichos" value="' + esc(d.nichos || '') + '" maxlength="40" autocomplete="off" placeholder="Ex.: 181 ou 432–434"></label>' + (ar.length ? '<span class="nfld">ou uma área</span>' : '') : '') + (livres.length ? neChips('nelivre', livres.map(function (n) { return [String(n), 'Nicho ' + pad(n)]; }), sel) : '') +
+  return '<div class="nonde">' + (campo ? '<label class="nfld">Número do nicho<input data-f="nichos" value="' + esc(d.nichos || '') + '" maxlength="40" autocomplete="off" placeholder="Ex.: 181 ou 432–434"></label>' + (ar.length ? '<span class="nfld">ou uma área</span>' : '') : '') +
+    (ocupados.length ? '<p class="note nocup" role="status">' + esc(ocupados[0] + (ocupados.length > 1 ? ' (+' + (ocupados.length - 1) + ')' : '')) + '.</p>' : '') +
+    (livres.length ? neChips('nelivre', livres.map(function (n) { return [String(n), 'Nicho ' + pad(n)]; }), sel) : '') +
     '<div class="nch">' + arV.map(function (L) { return '<button type="button" data-a="pickarea" data-x="' + esc(L.id) + '" aria-pressed="' + (d.area === L.id) + '">' + esc(L.nome) + '</button>'; }).join('') +
     (campo ? '' : '<button type="button" class="outro" data-a="nelugar">' + (ar.length > arV.length ? (livres.length ? 'Outro lugar' : 'Nicho ou outro lugar') : 'Digitar o nicho') + '</button>') + '</div></div>';
 }
@@ -2515,8 +2559,13 @@ function doEntrada() {
 function topoFolha() { var sh = document.querySelector('.sheet'); if (sh) sh.scrollTop = 0; }
 // Cadastro em sequência: folha limpa, só com a seção, a área e a moeda de antes. O nicho não se repete, porque acabou de ser ocupado.
 function proximaEntrada(m) {
-  var d = m.draft; if (m.fotoUrl) URL.revokeObjectURL(m.fotoUrl);
-  openModal({ kind: 'entrada', draft: { bar: !!d.bar, qtd: 1, estilo: '', moeda: d.moeda || 'USD', area: neTxt(d, 'nichos') ? null : d.area || null } }); topoFolha();
+  var d = m.draft, arr = neTxt(d, 'nichos') ? parseNichos(d.nichos) : null, sug = null;
+  if (arr && arr.length) {
+    var prox = Math.max.apply(null, arr) + 1;
+    if (prox >= 1 && prox <= 9999 && !nichoOcupado(prox)) sug = prox;
+  }
+  if (m.fotoUrl) URL.revokeObjectURL(m.fotoUrl);
+  openModal({ kind: 'entrada', sugNicho: sug, draft: { bar: !!d.bar, qtd: 1, estilo: '', moeda: d.moeda || 'USD', area: neTxt(d, 'nichos') ? null : d.area || null } }); topoFolha();
 }
 // Volta para o cartão com tudo preenchido, para corrigir e guardar de novo.
 function desfazerEntrada() {
@@ -2686,11 +2735,22 @@ function uploadFoto(file, pid) {
       return API.upload(path, blob).then(function () { return resizeImage(file, 320, 0.8).then(function (tb) { return API.upload(thumbPath(path), tb).catch(function () {}); }); })
         .then(function () { return API.rpc('editar_produto', { p_produto: pid, p_campos: { foto_path: path } }); }).then(function (np) {
         var p = prod(pid); p.foto_path = np.foto_path;
-        D.fotos[path] = { url: URL.createObjectURL(blob), exp: Date.now() + 3500000 };
+        var blobUrl = URL.createObjectURL(blob);
+        D.fotos[path] = { url: blobUrl, exp: Date.now() + 3500000 };
+        S.busy = null;
         snapshot(); render(); if (S.modal) renderLayer(); loadFicha(pid);
         toast('Foto salva.');
         var dd = D;
-        API.sign([path]).then(function (res) { var r = res && res[0]; if (D === dd && r && r.signedURL) { D.fotos[path] = { url: API.signedUrl(r.signedURL), exp: Date.now() + (FOTO_DIAS * 86400 - 3600) * 1000 }; guardaFotos(); } }).catch(function () {});
+        API.sign([path]).then(function (res) {
+          var r = res && res[0];
+          if (D === dd && r && r.signedURL) {
+            var signed = API.signedUrl(r.signedURL);
+            D.fotos[path] = { url: signed, exp: Date.now() + (FOTO_DIAS * 86400 - 3600) * 1000 };
+            guardaFotos();
+            Array.prototype.forEach.call(document.querySelectorAll('img'), function (im) { if (im.src === blobUrl) im.src = signed; });
+            URL.revokeObjectURL(blobUrl);
+          }
+        }).catch(function () {});
       });
     });
   });
@@ -2799,6 +2859,7 @@ document.addEventListener('click', function (ev) {
     case 'barver': S.ui.barVer = x; PREF.barVer = x; savePref(); render(); break;
     case 'verpais': S.ui.verPais = x === 'regiao' ? 'regiao' : 'tipo'; PREF.verPais = S.ui.verPais; savePref(); render(); break;
     case 'chip': S.ui.chips[el.getAttribute('data-ck')] = x; render(); break;
+    case 'ord': S.ui.ord = x; render(); break;
     case 'qf': S.ui.qf = x; render(); break;
     case 'try': S.ui.q = x; var qi = document.getElementById('q'); if (qi) qi.value = x; render(); break;
     case 'theme': PREF.theme = x; savePref(); applyTheme(); render(); renderLayer(); break;
